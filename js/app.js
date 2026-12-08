@@ -1,8 +1,8 @@
 import {
   VEHICLES, FS_CLASSES, STATUS, STATUS_ORDER, AREAS, evaluate, datesField, checkDates,
-  classifyBLMArea, areaAt, midpoint,
+  areaAt, midpoint, pointInGeometry, inIdahoHuntSeason,
 } from './rules.js';
-import { SOURCES, fetchSource, fetchAreas, fetchOSM } from './sources.js';
+import { SOURCES, fetchSource, fetchAreas, fetchOSM, fetchHuntUnits, overlaps, agencyLabel } from './sources.js';
 
 const MIN_ZOOM = 10; // below this the boxes get too big for the services
 const OSM_MIN_ZOOM = 13; // unofficial tracks come from detailed map tiles; load them when zoomed in
@@ -39,8 +39,9 @@ const areaLayer = L.layerGroup().addTo(map);
 const routeLayer = L.layerGroup().addTo(map);
 let features = []; // official routes
 let tracks = []; // unofficial OSM tracks
-let areas = []; // OHV areas + National Forest land
+let areas = []; // OHV areas + land ownership
 let areasVersion = 0;
+let huntUnits = []; // Idaho motorized hunting rule units
 let selectedKey = null;
 
 // ---------- controls ----------
@@ -56,6 +57,7 @@ $('date').value = todayISO();
 $('src-usfs').checked = store.get('usfs', true);
 $('src-blm').checked = store.get('blm', true);
 $('src-osm').checked = store.get('osm', true);
+$('src-state').checked = store.get('state', true);
 $('src-areas').checked = store.get('areas', true);
 $('onlyMine').checked = store.get('onlyMine', false);
 
@@ -75,7 +77,7 @@ $('areaLegend').innerHTML = ['open', 'existing', 'closed']
 vehicleSel.addEventListener('change', () => { store.set('vehicle', vehicleSel.value); draw(); });
 $('date').addEventListener('change', draw);
 $('onlyMine').addEventListener('change', (e) => { store.set('onlyMine', e.target.checked); draw(); });
-for (const g of ['usfs', 'blm', 'osm', 'areas']) {
+for (const g of ['usfs', 'blm', 'state', 'osm', 'areas']) {
   $('src-' + g).addEventListener('change', (e) => { store.set(g, e.target.checked); load(); });
 }
 
@@ -118,23 +120,23 @@ map.on('moveend', scheduleLoad);
 async function load() {
   controller?.abort();
   if (map.getZoom() < MIN_ZOOM) {
-    features = []; tracks = []; areas = []; areasVersion++;
+    features = []; tracks = []; areas = []; huntUnits = []; areasVersion++;
     draw();
     return setStatus('Zoom in closer to load trails.');
   }
   const want = {
     usfs: $('src-usfs').checked,
     blm: $('src-blm').checked,
+    state: $('src-state').checked,
     osm: $('src-osm').checked && map.getZoom() >= OSM_MIN_ZOOM,
     areas: $('src-areas').checked,
   };
-  const active = SOURCES.filter((s) => want[s.group]);
-
   controller = new AbortController();
   const signal = controller.signal;
   const b = map.getBounds();
   const box = { west: b.getWest(), south: b.getSouth(), east: b.getEast(), north: b.getNorth() };
   const zoom = map.getZoom();
+  const active = SOURCES.filter((s) => want[s.group] && overlaps(box, s.box) && zoom >= (s.minZoom || 0));
   setStatus('Loading trails…');
 
   const errors = new Set();
@@ -156,7 +158,7 @@ async function load() {
 
   // Areas are needed to judge OSM tracks even when the shading is hidden.
   const areaJob = (want.areas || want.osm)
-    ? fetchAreas(box, zoom, signal, classifyBLMArea).then((r) => {
+    ? fetchAreas(box, zoom, signal).then((r) => {
       if (signal.aborted) return;
       areas = r.areas;
       areasVersion++;
@@ -174,15 +176,23 @@ async function load() {
     }).catch((err) => { if (err.name !== 'AbortError') errors.add('OpenStreetMap'); })
     : Promise.resolve((tracks = []));
 
-  await Promise.allSettled([official, areaJob, osmJob]);
+  const huntJob = fetchHuntUnits(box, zoom, signal)
+    .then((units) => { if (!signal.aborted) { huntUnits = units; draw(); } })
+    .catch(() => { huntUnits = []; });
+
+  await Promise.allSettled([official, areaJob, osmJob, huntJob]);
   if (signal.aborted) return;
 
-  let msg = `${features.length} official routes`;
+  const stateCount = features.filter((f) => f.agency.startsWith('UT-')).length;
+  let msg = `${features.length - stateCount} official routes`;
+  if (stateCount) msg += `, ${stateCount} Utah trails & county roads`;
   if (want.osm) msg += `, ${tracks.length} unofficial`;
   msg += ' in view.';
   const openAreas = areas.filter((a) => a.kind === 'open').length;
   if (want.areas && openAreas) msg += ` ${openAreas} drive-anywhere area${openAreas > 1 ? 's' : ''}.`;
   if ($('src-osm').checked && !want.osm) msg += ` Zoom in ${OSM_MIN_ZOOM - map.getZoom()} more step${OSM_MIN_ZOOM - map.getZoom() > 1 ? 's' : ''} to see unofficial dirt roads.`;
+  if (want.state && zoom < 11 && overlaps(box, [-114.1, 36.9, -109.0, 42.1])) msg += ' Zoom in one more step for Utah county roads.';
+  if (huntUnits.length && inIdahoHuntSeason(tripDate())) msg += ' Idaho motorized hunting rule is in effect on your trip date (orange outlines).';
   if (truncated) msg += ' Some were cut off: zoom in to see all.';
   if (errors.size) msg += ` Couldn’t reach ${[...errors].join(', ')} data right now.`;
   setStatus(msg, errors.size > 0 && features.length === 0 && tracks.length === 0);
@@ -191,9 +201,17 @@ async function load() {
 // ---------- drawing ----------
 function drawAreas() {
   areaLayer.clearLayers();
+  if (inIdahoHuntSeason(tripDate())) {
+    for (const u of huntUnits) {
+      areaLayer.addLayer(L.geoJSON(u.geometry, {
+        pane: 'areas', interactive: false,
+        style: { color: '#e8590c', weight: 2, dashArray: '10 6', fill: false, opacity: 0.7 },
+      }));
+    }
+  }
   if (!$('src-areas').checked) return;
   for (const a of areas) {
-    if (a.kind === 'fs') continue; // used for judging tracks, not shaded
+    if (!AREAS[a.kind].shade) continue; // land ownership is used for judging tracks, not shaded
     const style = AREAS[a.kind];
     const layer = L.geoJSON(a.geometry, {
       pane: 'areas',
@@ -231,21 +249,21 @@ function draw() {
   }
 
   // Unofficial tracks go underneath official routes; within each, "no" goes first so open sits on top.
+  const layerRank = (f) => (f.agency === 'OSM' ? 0 : f.agency.startsWith('UT-') ? 1 : 2);
   const evaluated = [...tracks, ...features]
     .map((f) => ({ f, e: evaluate(f, v, date) }))
-    .sort((a, b) => (a.f.agency === 'OSM') !== (b.f.agency === 'OSM')
-      ? (a.f.agency === 'OSM' ? -1 : 1)
-      : STATUS_ORDER[a.e.status] - STATUS_ORDER[b.e.status]);
+    .sort((a, b) => layerRank(a.f) - layerRank(b.f) || STATUS_ORDER[a.e.status] - STATUS_ORDER[b.e.status]);
 
   for (const { f, e } of evaluated) {
     counts[e.status] = (counts[e.status] || 0) + 1;
     if (onlyMine && ['no', 'rough', 'unknown'].includes(e.status)) continue;
     const unofficial = f.agency === 'OSM';
+    const stateData = f.agency.startsWith('UT-');
     const muted = e.status === 'no' || e.status === 'unknown';
     const layer = L.geoJSON(f.geometry, {
       style: {
         color: STATUS[e.status].color,
-        weight: f.key === selectedKey ? 7 : unofficial ? 2.5 : f.kind === 'Road' ? 3 : 4,
+        weight: f.key === selectedKey ? 7 : unofficial ? 2.5 : stateData ? 3 : f.kind === 'Road' ? 3 : 4,
         opacity: muted ? 0.45 : unofficial ? 0.8 : 0.9,
         dashArray: unofficial ? '2 5' : f.kind === 'Trail' ? '8 5' : null,
         lineCap: 'round',
@@ -284,16 +302,60 @@ function popupHTML(f, e, v, date, latlng) {
   const head = `
     <div class="pop">
       <div class="pop-title">${esc(f.name)}${f.number ? ` <small>#${esc(f.number)}</small>` : ''}</div>
-      <div class="pop-sub">${esc(f.agency)} ${esc(f.kind.toLowerCase())}${f.unit ? ' · ' + esc(f.unit) : ''}${f.miles ? ` · ${(+f.miles).toFixed(1)} mi` : ''}</div>
+      <div class="pop-sub">${esc(agencyLabel(f))}${f.unit ? ' · ' + esc(f.unit) : ''}${f.miles ? ` · ${(+f.miles).toFixed(1)} mi` : ''}</div>
       <div class="pop-verdict" style="--c:${s.color}"><b>${esc(v.label.split(' (')[0])}:</b> ${esc(verdict)}</div>
       ${e.reason ? `<div class="pop-note">${esc(e.reason)}</div>` : ''}`;
 
-  const body = f.agency === 'USFS' ? fsTable(f.props, date) : f.agency === 'OSM' ? osmTable(f) : blmTable(f.props);
+  const body = f.agency === 'USFS' ? fsTable(f.props, date)
+    : f.agency === 'OSM' ? osmTable(f)
+      : f.agency === 'UT-TRAIL' ? utTrailTable(f.props)
+        : f.agency === 'UT-ROAD' ? utRoadTable(f.props)
+          : blmTable(f.props);
+  const hunt = huntNote(f, latlng, date);
   const nav = `https://www.google.com/maps/dir/?api=1&destination=${latlng.lat.toFixed(5)},${latlng.lng.toFixed(5)}`;
   const osmLink = f.agency === 'OSM' ? ` · <a href="https://www.openstreetmap.org/query?lat=${latlng.lat.toFixed(5)}&lon=${latlng.lng.toFixed(5)}#map=17/${latlng.lat.toFixed(5)}/${latlng.lng.toFixed(5)}" target="_blank" rel="noopener">Details on OpenStreetMap</a>` : '';
-  return `${head}${body}
+  return `${head}${body}${hunt}
       <div class="pop-links"><a href="${nav}" target="_blank" rel="noopener">Directions here</a>${osmLink}</div>
     </div>`;
+}
+
+function rowsTable(rows) {
+  rows = rows.filter(([, val]) => val && String(val).trim());
+  return rows.length ? `<table class="pop-table"><tbody>${rows.map(([k, val]) => `<tr><td>${k}</td><td colspan="2">${esc(val)}</td></tr>`).join('')}</tbody></table>` : '';
+}
+
+function utTrailTable(p) {
+  return rowsTable([
+    ['Trail system', p.SystemName],
+    ['Uses', p.DesignatedUses],
+    ['Surface', p.SurfaceType],
+    ['Managed by', p.OwnerSteward],
+    ['Area', p.RecreationArea],
+    ['Restrictions', p.OtherRestrictions],
+    ['Notes', p.Comments],
+  ]);
+}
+
+function utRoadTable(p) {
+  const surface = { D: 'Dirt', I: 'Improved (gravel)', N: 'Native', U: 'Unknown', P: 'Paved' }[p.DOT_SRFTYP] || p.DOT_SRFTYP;
+  const cls = { B: 'Class B (county road)', D: 'Class D (county backcountry road)' }[p.DOT_CLASS] || p.DOT_CLASS;
+  const access = { A: 'Authorized only', F: '4WD / high clearance may be required', G: 'Gated', S: 'Seasonal', T: 'Tunnel' }[p.ACCESSCODE];
+  return rowsTable([
+    ['Road class', cls],
+    ['Surface', surface],
+    ['Access', access || (String(p.CARTOCODE) === '16' ? '4WD / high clearance may be required' : '')],
+    ['Speed limit', p.SPEED_LMT ? `${p.SPEED_LMT} mph` : ''],
+  ]) + '<div class="pop-note">From Utah’s statewide road data (UGRC).</div>';
+}
+
+function huntNote(f, latlng, date) {
+  if (!huntUnits.length || !inIdahoHuntSeason(date)) return '';
+  const pt = [latlng.lng, latlng.lat];
+  const unit = huntUnits.find((u) => pointInGeometry(pt, u.geometry));
+  if (!unit) return '';
+  return `<div class="pop-note pop-warn"><b>${esc(unit.name)}: Idaho motorized hunting rule (Aug 30 – Dec 1).</b>
+    If you're hunting big game, you can only use motor vehicles on established roads open to motor traffic
+    that a full-size car can drive.</div>`;
 }
 
 function osmTable(f) {

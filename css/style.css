@@ -143,6 +143,7 @@ path.leaflet-interactive:focus { outline: none; }
   border-radius: 4px;
 }
 .pop-note { margin-top: 6px; font-size: 12px; color: var(--ink-soft); }
+.pop-warn { color: #8a3a10; background: #fff1e6; border-left: 4px solid #e8590c; padding: 5px 7px; border-radius: 4px; }
 .pop-table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 12px; }
 .pop-table th { text-align: left; font-weight: 600; color: var(--ink-soft); border-bottom: 1px solid var(--line); padding: 3px 4px; }
 .pop-table td { padding: 3px 4px; border-bottom: 1px solid #eee5d6; vertical-align: top; }

@@ -1,8 +1,17 @@
-// Live public data sources. Both are ArcGIS REST services that return GeoJSON for a map box.
+// Live public data sources. All are ArcGIS REST services queried for the map box on screen.
+import { classifyBLMArea, classifyUtahLand, classifyIdahoLand } from './rules.js';
 
 const FS = 'https://apps.fs.usda.gov/arcx/rest/services/EDW/EDW_MVUM_01/MapServer';
 const BLM = 'https://gis.blm.gov/arcgis/rest/services/transportation/BLM_Natl_GTLF_Public_Display/MapServer';
+const UT_TRAILS = 'https://services1.arcgis.com/99lidPhWCzftIe9K/ArcGIS/rest/services/TrailsAndPathways/FeatureServer/0';
+const UT_ROADS = 'https://services1.arcgis.com/99lidPhWCzftIe9K/ArcGIS/rest/services/UtahRoads/FeatureServer/0';
 
+export const STATE_BOX = {
+  UT: [-114.1, 36.9, -109.0, 42.1],
+  ID: [-117.3, 41.9, -111.0, 49.1],
+};
+
+// Route sources. `box` limits a source to one state; `minZoom` keeps dense layers from loading too far out.
 export const SOURCES = [
   { id: 'fs-trails', agency: 'USFS', kind: 'Trail', url: `${FS}/2/query`, group: 'usfs' },
   { id: 'fs-roads', agency: 'USFS', kind: 'Road', url: `${FS}/1/query`, group: 'usfs' },
@@ -10,20 +19,87 @@ export const SOURCES = [
   { id: 'blm-roads-ltd', agency: 'BLM', kind: 'Road', url: `${BLM}/1/query`, group: 'blm' },
   { id: 'blm-trails', agency: 'BLM', kind: 'Trail', url: `${BLM}/2/query`, group: 'blm' },
   { id: 'blm-trails-ltd', agency: 'BLM', kind: 'Trail', url: `${BLM}/3/query`, group: 'blm' },
+  {
+    id: 'ut-trails', agency: 'UT-TRAIL', kind: 'Trail', url: `${UT_TRAILS}/query`, group: 'state', box: STATE_BOX.UT,
+    where: "MotorizedAllowed = 'Yes'",
+  },
+  {
+    id: 'ut-roads', agency: 'UT-ROAD', kind: 'Road', url: `${UT_ROADS}/query`, group: 'state', box: STATE_BOX.UT, minZoom: 11,
+    where: "(STATUS IS NULL OR STATUS <> 'Retired') AND (DOT_CLASS = 'D' OR (DOT_CLASS = 'B' AND DOT_SRFTYP IN ('D','I','N')) OR CARTOCODE = '16')",
+    fields: 'OBJECTID,FULLNAME,NAME,CARTOCODE,ACCESSCODE,DOT_CLASS,DOT_SRFTYP,COUNTY_L,SPEED_LMT',
+  },
 ];
 
-// OHV area polygons. BLM publishes these per state; `box` = rough state extent so we only ask
-// the services that cover the screen. FS land is used to flag unofficial tracks in National Forests.
+// Area polygons. BLM publishes OHV areas per state; `box` = rough state extent so we only ask
+// the services that cover the screen. Land-ownership layers are used to judge unofficial tracks.
+// `esri: true` = service only answers in Esri JSON (converted to GeoJSON below).
 export const AREA_SOURCES = [
-  { id: 'blm-co', state: 'CO', url: 'https://gis.blm.gov/coarcgis/rest/services/transportation/BLM_CO_TMAP/MapServer/0', box: [-109.1, 36.9, -102.0, 41.1] },
-  { id: 'blm-ut', state: 'UT', url: 'https://gis.blm.gov/utarcgis/rest/services/Transportation/BLM_UT_OHV/MapServer/0', box: [-114.1, 36.9, -109.0, 42.1] },
-  { id: 'blm-az', state: 'AZ', url: 'https://gis.blm.gov/azarcgis/rest/services/transportation/BLM_AZ_TMAP/MapServer/2', box: [-114.9, 31.3, -109.0, 37.1] },
-  { id: 'blm-ca', state: 'CA', url: 'https://gis.blm.gov/caarcgis/rest/services/transportation/BLM_CA_OHV/MapServer/0', box: [-124.5, 32.5, -114.0, 42.1] },
-  { id: 'blm-or', state: 'OR/WA', url: 'https://gis.blm.gov/orarcgis/rest/services/Special_Management_Area/BLM_OR_OHV_Designation_Publication/MapServer/0', box: [-124.8, 41.9, -116.4, 49.1] },
-  { id: 'fs-land', fs: true, url: 'https://apps.fs.usda.gov/arcx/rest/services/EDW/EDW_BasicOwnership_01/MapServer/0', where: "ownerclassification = 'USDA FOREST SERVICE'" },
+  { id: 'blm-co', state: 'CO', url: 'https://gis.blm.gov/coarcgis/rest/services/transportation/BLM_CO_TMAP/MapServer/0', box: [-109.1, 36.9, -102.0, 41.1], classify: classifyBLMArea, decode: true },
+  { id: 'blm-ut', state: 'UT', url: 'https://gis.blm.gov/utarcgis/rest/services/Transportation/BLM_UT_OHV/MapServer/0', box: STATE_BOX.UT, classify: classifyBLMArea, decode: true },
+  { id: 'blm-az', state: 'AZ', url: 'https://gis.blm.gov/azarcgis/rest/services/transportation/BLM_AZ_TMAP/MapServer/2', box: [-114.9, 31.3, -109.0, 37.1], classify: classifyBLMArea, decode: true },
+  { id: 'blm-ca', state: 'CA', url: 'https://gis.blm.gov/caarcgis/rest/services/transportation/BLM_CA_OHV/MapServer/0', box: [-124.5, 32.5, -114.0, 42.1], classify: classifyBLMArea, decode: true },
+  { id: 'blm-or', state: 'OR/WA', url: 'https://gis.blm.gov/orarcgis/rest/services/Special_Management_Area/BLM_OR_OHV_Designation_Publication/MapServer/0', box: [-124.8, 41.9, -116.4, 49.1], classify: classifyBLMArea, decode: true },
+  { id: 'fs-land', state: 'USFS', url: 'https://apps.fs.usda.gov/arcx/rest/services/EDW/EDW_BasicOwnership_01/MapServer/0', where: "ownerclassification = 'USDA FOREST SERVICE'", classify: () => 'fs' },
+  {
+    id: 'ut-land', state: 'UT', url: 'https://gis.trustlands.utah.gov/mapping/rest/services/Land_Ownership/FeatureServer/0', box: STATE_BOX.UT, esri: true,
+    where: "owner IN ('Private','Tribal') OR agency IN ('SITLA','NPS','DOD','DOE','USFWS') OR admin IN ('USP','UDWR')",
+    classify: classifyUtahLand,
+  },
+  {
+    id: 'id-land', state: 'ID', url: 'https://gis.itd.idaho.gov/arcgisprod/rest/services/ArcGISOnline/AdminBoundaryLayers/MapServer/4', box: STATE_BOX.ID,
+    where: "MGMT_AGNCY IN ('STATE','STATEFG','STATEPR','NPS','MIL','DOE','IR','NWR')",
+    classify: classifyIdahoLand,
+  },
 ];
 
-const overlaps = (b, box) => !(box[2] < b.west || box[0] > b.east || box[3] < b.south || box[1] > b.north);
+// Idaho Fish & Game units where the motorized big-game hunting rule applies (Aug 30 – Dec 1).
+export const HUNT_SOURCE = {
+  id: 'id-hunt', url: 'https://services.arcgis.com/FjJI5xHF2dUPVrgK/ArcGIS/rest/services/GMUsWithMotorizedHuntingRules/FeatureServer/0',
+  box: STATE_BOX.ID, esri: true,
+};
+
+export const overlaps = (b, box) => !box || !(box[2] < b.west || box[0] > b.east || box[3] < b.south || box[1] > b.north);
+
+// ---------- Esri JSON -> GeoJSON (for services without GeoJSON output) ----------
+const ringArea = (r) => r.reduce((s, [x1, y1], i) => { const [x2, y2] = r[(i + 1) % r.length]; return s + (x2 - x1) * (y2 + y1); }, 0);
+function ringContains(ring, [x, y]) {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, yi] = ring[i];
+    const [xj, yj] = ring[j];
+    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+// Esri polygons list rings flat: clockwise = outer, counter-clockwise = hole.
+export function esriToGeoJSON(g) {
+  if (!g) return null;
+  if (g.paths) return { type: 'MultiLineString', coordinates: g.paths };
+  if (!g.rings) return null;
+  const outers = [];
+  const holes = [];
+  for (const r of g.rings) (ringArea(r) > 0 ? outers : holes).push(r); // positive sum = clockwise
+  const polys = outers.map((o) => [o]);
+  for (const h of holes) {
+    const owner = polys.find((p) => ringContains(p[0], h[0]));
+    if (owner) owner.push(h);
+    else polys.push([h.slice().reverse()]);
+  }
+  return polys.length === 1 ? { type: 'Polygon', coordinates: polys[0] } : { type: 'MultiPolygon', coordinates: polys };
+}
+
+async function queryFeatures(src, bounds, zoom, signal, where = src.where) {
+  const params = queryParams(bounds, zoom, where || '1=1');
+  if (src.fields) params.set('outFields', src.fields);
+  if (src.esri) params.set('f', 'json');
+  const res = await fetch(`${src.url.replace(/\/query$/, '')}/query?${params}`, { signal }).then((r) => r.json());
+  if (res.error) throw new Error(res.error.message || 'query failed');
+  if (!src.esri) return { features: res.features || [], truncated: res.exceededTransferLimit || res.properties?.exceededTransferLimit };
+  return {
+    truncated: res.exceededTransferLimit,
+    features: (res.features || []).map((f) => ({ type: 'Feature', properties: f.attributes, geometry: esriToGeoJSON(f.geometry) })),
+  };
+}
 
 function queryParams(bounds, zoom, where = '1=1') {
   const { west, south, east, north } = bounds;
@@ -72,24 +148,32 @@ function bboxOf(geom) {
   return [w, s, e, n];
 }
 
-export async function fetchAreas(bounds, zoom, signal, classify) {
-  const active = AREA_SOURCES.filter((s) => s.fs || overlaps(bounds, s.box));
+function areaName(src, p, kind) {
+  if (src.id === 'fs-land') return p.forestname || 'National Forest';
+  if (src.id === 'ut-land' || src.id === 'id-land') {
+    const who = { private: 'Private land', tribal: 'Tribal land', trustUT: 'Utah trust land', endowID: 'Idaho endowment land', park: 'Park', designated: 'Wildlife / refuge land', closed: 'Military / DOE land' }[kind];
+    return p.label_state || p.label_federal || who;
+  }
+  return p.OHV_AREA_NM || p.LUP_NM || 'BLM OHV area';
+}
+
+export async function fetchAreas(bounds, zoom, signal) {
+  const active = AREA_SOURCES.filter((s) => overlaps(bounds, s.box));
   const results = await Promise.allSettled(active.map(async (src) => {
     const [res, dom] = await Promise.all([
-      fetch(`${src.url}/query?${queryParams(bounds, zoom, src.where)}`, { signal }).then((r) => r.json()),
-      src.fs ? {} : domains(src.url, signal),
+      queryFeatures(src, bounds, zoom, signal),
+      src.decode ? domains(src.url, signal) : {},
     ]);
-    if (res.error) throw new Error(res.error.message);
-    return (res.features || []).filter((f) => f.geometry).map((f) => {
+    return res.features.filter((f) => f.geometry).map((f) => {
       const p = { ...f.properties };
       for (const [field, codes] of Object.entries(dom)) if (p[field] != null && codes[String(p[field])]) p[field] = codes[String(p[field])];
-      const kind = src.fs ? 'fs' : classify(p);
+      const kind = src.classify(p);
       if (!kind) return null;
       return {
         key: `${src.id}:${p.OBJECTID ?? p.objectid}`,
         kind,
         source: src,
-        name: src.fs ? p.forestname || 'National Forest' : p.OHV_AREA_NM || p.LUP_NM || 'BLM OHV area',
+        name: areaName(src, p, kind),
         props: p,
         geometry: f.geometry,
         bbox: bboxOf(f.geometry),
@@ -98,6 +182,17 @@ export async function fetchAreas(bounds, zoom, signal, classify) {
   }));
   const failed = results.filter((r) => r.status === 'rejected' && r.reason?.name !== 'AbortError').length;
   return { areas: results.flatMap((r) => (r.status === 'fulfilled' ? r.value : [])), failed };
+}
+
+export async function fetchHuntUnits(bounds, zoom, signal) {
+  if (!overlaps(bounds, HUNT_SOURCE.box)) return [];
+  const res = await queryFeatures(HUNT_SOURCE, bounds, zoom, signal);
+  return res.features.filter((f) => f.geometry).map((f) => ({
+    key: `hunt:${f.properties.OBJECTID}`,
+    name: f.properties.NAME ? `Hunt unit ${f.properties.NAME}` : 'Idaho hunt unit',
+    geometry: f.geometry,
+    bbox: bboxOf(f.geometry),
+  }));
 }
 
 // Unofficial dirt roads and tracks from OpenStreetMap, read from OpenFreeMap's free vector tiles.
@@ -221,20 +316,45 @@ function lineMiles(coords) {
 
 // Fetch one official route source for a lat/lng box. Returns normalized features.
 export async function fetchSource(src, bounds, zoom, signal) {
-  const params = queryParams(bounds, zoom);
-  const res = await fetch(`${src.url}?${params}`, { signal });
-  if (!res.ok) throw new Error(`${src.agency} ${src.kind}s: HTTP ${res.status}`);
-  const data = await res.json();
-  if (data.error) throw new Error(`${src.agency} ${src.kind}s: ${data.error.message || 'error'}`);
-  const feats = (data.features || []).filter((f) => f.geometry);
+  const res = await queryFeatures(src, bounds, zoom, signal);
+  const feats = res.features.filter((f) => f.geometry);
   return {
-    truncated: feats.length >= 2000 || data.exceededTransferLimit || data.properties?.exceededTransferLimit,
+    truncated: feats.length >= 2000 || res.truncated,
     features: feats.map((f) => normalize(f, src)),
   };
 }
 
+const AGENCY_LABEL = { 'UT-TRAIL': 'Utah trail', 'UT-ROAD': 'Utah county road' };
+export const agencyLabel = (f) => AGENCY_LABEL[f.agency] || `${f.agency} ${f.kind.toLowerCase()}`;
+
 function normalize(f, src) {
   const p = f.properties || {};
+  if (src.agency === 'UT-TRAIL') {
+    return {
+      key: `${src.id}:${p.OBJECTID}`,
+      agency: src.agency,
+      kind: src.kind,
+      name: p.PrimaryName || p.SystemName || 'Unnamed motorized trail',
+      number: p.ID || '',
+      unit: [p.SystemName && `${p.SystemName} system`, p.OwnerSteward, p.County && `${p.County} County`].filter(Boolean).join(' · '),
+      miles: lengthMiles(f.geometry),
+      geometry: f.geometry,
+      props: p,
+    };
+  }
+  if (src.agency === 'UT-ROAD') {
+    return {
+      key: `${src.id}:${p.OBJECTID}`,
+      agency: src.agency,
+      kind: src.kind,
+      name: p.FULLNAME || p.NAME || 'Unnamed county road',
+      number: '',
+      unit: /[a-z]/i.test(String(p.COUNTY_L || '')) ? `${String(p.COUNTY_L).replace(/^\d+\s*-?\s*/, '')} County` : '',
+      miles: lengthMiles(f.geometry),
+      geometry: f.geometry,
+      props: p,
+    };
+  }
   if (src.agency === 'USFS') {
     return {
       key: `${src.id}:${p.objectid ?? p.OBJECTID}`,

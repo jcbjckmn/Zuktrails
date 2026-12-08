@@ -64,15 +64,83 @@ export const STATUS = {
 // Draw order (later = on top).
 export const STATUS_ORDER = { no: 0, unknown: 1, rough: 2, seasonal: 3, check: 4, likely: 5, open: 6 };
 
-// Land / OHV area types, from most to least restrictive.
+// Land / OHV area types. `shade` = drawn on the map; the rest are only used to judge unofficial tracks.
 export const AREAS = {
-  closed: { label: 'BLM area closed to motor vehicles', color: '#c92a2a', fill: 0.12 },
-  fs: { label: 'National Forest: official routes only', color: '#2b8a3e', fill: 0.0 },
-  designated: { label: 'BLM: designated routes only', color: '#1c7ed6', fill: 0.0 },
-  existing: { label: 'BLM: any existing route is OK', color: '#74b816', fill: 0.08 },
-  open: { label: 'BLM Open area: drive anywhere', color: '#2f9e44', fill: 0.22 },
+  closed: { label: 'Closed to motor vehicles', color: '#c92a2a', fill: 0.12, shade: true },
+  private: { label: 'Private land', color: '#c92a2a', fill: 0 },
+  tribal: { label: 'Tribal land', color: '#c92a2a', fill: 0 },
+  fs: { label: 'National Forest: official routes only', color: '#2b8a3e', fill: 0 },
+  park: { label: 'Park: park roads only', color: '#1c7ed6', fill: 0 },
+  designated: { label: 'Designated routes only', color: '#1c7ed6', fill: 0 },
+  trustUT: { label: 'Utah trust land: public-access roads only', color: '#1c7ed6', fill: 0 },
+  existing: { label: 'BLM: any existing route is OK', color: '#74b816', fill: 0.08, shade: true },
+  endowID: { label: 'Idaho endowment land: OHVs allowed unless posted', color: '#74b816', fill: 0 },
+  open: { label: 'BLM Open area: drive anywhere', color: '#2f9e44', fill: 0.22, shade: true },
 };
-const AREA_RANK = { closed: 0, fs: 1, designated: 2, existing: 3, open: 4 };
+// Most restrictive first: when areas overlap (e.g. private land inside a BLM open area), the lower rank wins.
+const AREA_RANK = { closed: 0, private: 1, tribal: 2, fs: 3, park: 4, designated: 5, trustUT: 6, existing: 7, endowID: 8, open: 9 };
+
+// Utah land ownership (Trust Lands Administration statewide layer).
+export function classifyUtahLand(p) {
+  const owner = String(p.owner || '').toUpperCase();
+  const agency = String(p.agency || '').toUpperCase();
+  const admin = String(p.admin || '').toUpperCase();
+  if (owner === 'PRIVATE') return 'private';
+  if (owner === 'TRIBAL') return 'tribal';
+  if (agency === 'SITLA') return 'trustUT';
+  if (agency === 'DOD' || agency === 'DOE') return 'closed';
+  if (agency === 'NPS' || admin === 'USP') return 'park';
+  if (admin === 'UDWR' || agency === 'USFWS') return 'designated';
+  return null; // BLM / Forest Service are handled by their own data
+}
+
+// Idaho land status (Idaho Transportation Department statewide layer).
+export function classifyIdahoLand(p) {
+  switch (String(p.MGMT_AGNCY || '').toUpperCase()) {
+    case 'STATE': return 'endowID';
+    case 'STATEFG': case 'NWR': return 'designated';
+    case 'STATEPR': case 'NPS': return 'park';
+    case 'MIL': case 'DOE': return 'closed';
+    case 'IR': return 'tribal';
+    default: return null;
+  }
+}
+
+// Idaho Fish & Game motorized hunting rule: Aug 30 – Dec 1 in listed hunt units.
+export function inIdahoHuntSeason(date) {
+  const x = (date.getMonth() + 1) * 100 + date.getDate();
+  return x >= 830 && x <= 1201;
+}
+
+// ---------- Utah state trail data and county roads ----------
+
+export function evaluateUtahTrail(p, vehicle) {
+  const system = p.SystemName ? `Part of the ${p.SystemName} trail system. ` : '';
+  const roadLike = String(p.CartoCode || '').startsWith('4');
+  const note = `${system}From Utah's statewide trail data. Season closures aren't included, so check with the land manager.`;
+  if (roadLike) {
+    if (vehicle.id === 'car') return { status: 'check', reason: `Dirt OHV route, probably rough for a regular car. ${note}` };
+    return { status: 'open', reason: note };
+  }
+  if (vehicle.id === 'moto') return { status: 'open', reason: note };
+  return { status: 'check', reason: `Motorized trail, may be too narrow for your rig. ${note}` };
+}
+
+export function evaluateUtahRoad(p, vehicle) {
+  const access = String(p.ACCESSCODE || '').toUpperCase();
+  const fourWD = access === 'F' || String(p.CARTOCODE) === '16';
+  if (access === 'A') return { status: 'no', reason: 'Authorized vehicles only' };
+  if (fourWD && vehicle.rank < 3) return { status: 'rough', reason: '4WD and/or high clearance may be required' };
+  if (access === 'G') return { status: 'check', reason: 'Gated road: may be locked' };
+  if (access === 'S') return { status: 'check', reason: 'Seasonal road: may be closed part of the year' };
+  if (vehicle.ohv) {
+    return {
+      status: 'check',
+      reason: 'Public county road. Utah allows OHVs on many unpaved county roads, but counties can close them, so check county rules. Street-legal OHVs are fine.',
+    };
+  }
+  return { status: 'open', reason: `Public county road${fourWD ? ': 4WD and/or high clearance may be required' : ''}` };
+}
 
 // "fourwd_gt50inches" -> "fourwd_gt50_datesopen", "atv" -> "atv_datesopen"
 export function datesField(field) {
@@ -251,7 +319,24 @@ export function evaluateOSM(tags, vehicle, area) {
   let result;
   switch (area?.kind) {
     case 'closed':
-      return { status: 'no', reason: 'Inside a BLM area closed to motor vehicles' };
+      return { status: 'no', reason: 'Inside an area closed to motor vehicles' };
+    case 'private':
+      return { status: 'no', reason: 'Private land: you need the owner’s permission.' };
+    case 'tribal':
+      return { status: 'no', reason: 'Tribal land: needs a tribal permit. Check with the tribe.' };
+    case 'park':
+      return { status: 'unknown', reason: 'Park land: vehicles only on park roads, and some need a permit. Legal only if this is a park road.' };
+    case 'trustUT':
+      return {
+        status: 'unknown',
+        reason: 'Utah trust land: closed to vehicles except roads with public access rights, and cross-country is illegal. County roads crossing it are fine.',
+      };
+    case 'endowID':
+      result = {
+        status: 'likely',
+        reason: 'Idaho endowment land: OHVs are allowed unless the area is posted closed. Gated roads are open only to vehicles 50" or narrower.',
+      };
+      break;
     case 'fs':
       return {
         status: 'no',
@@ -278,5 +363,7 @@ export function evaluateOSM(tags, vehicle, area) {
 export function evaluate(feature, vehicle, date) {
   if (feature.agency === 'USFS') return evaluateFS(feature.props, vehicle, date);
   if (feature.agency === 'OSM') return evaluateOSM(feature.props, vehicle, feature.area);
+  if (feature.agency === 'UT-TRAIL') return evaluateUtahTrail(feature.props, vehicle);
+  if (feature.agency === 'UT-ROAD') return evaluateUtahRoad(feature.props, vehicle);
   return evaluateBLM(feature.props, vehicle);
 }

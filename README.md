@@ -39,6 +39,17 @@ ZukTrails is an installable web app (PWA). On Android it installs as a real app 
 
 The app works without signal for areas you've already looked at, since recently viewed map tiles and trails are kept on the phone.
 
+## Extra for Utah and Idaho
+
+**Utah**
+- **Trail systems:** motorized routes from Utah's statewide trail database (UGRC), such as the Paiute ATV Trail, Kokopelli, White Rim, Rimrocker, Steelbender and the Great Western Trail. Tap one to see its system name.
+- **County dirt roads:** Class D (county backcountry) and unpaved Class B roads, at zoom 11 and closer. The data flags roads that are 4WD-only, gated, seasonal or authorized-only.
+- **Land ownership** (Utah Trust Lands Administration) for judging unofficial tracks: private and tribal land show red, and state trust land is gray. Trust land is closed to vehicles except roads with public access rights.
+
+**Idaho**
+- **Land status** (Idaho Transportation Department) for judging unofficial tracks. On state endowment land, unofficial tracks show as probably legal, because OHVs are allowed there unless posted closed. Gated roads are open only to vehicles 50" or narrower. Fish & Game land, parks and tribal land are handled too.
+- **Motorized hunting rule:** if your trip date falls between Aug 30 and Dec 1, Idaho Fish & Game hunt units with the rule get orange outlines. Tapping a route inside one explains the rule: big-game hunters can only use motor vehicles on roads a full-size car can drive.
+
 ## Where the data comes from
 
 Both are free public map services, queried live for whatever area is on screen (zoom 10 or closer):
