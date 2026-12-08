@@ -53,7 +53,7 @@ npm start      # serves the folder at http://localhost:5173
 npm test       # runs the rules tests (Node 20+)
 ```
 
-Pushing to `main` deploys to GitHub Pages through `.github/workflows/pages.yml`. Turn it on once under **Settings → Pages → Source: GitHub Actions**.
+Live at https://jcbjckmn.github.io/Zuktrails/ (GitHub Pages serves the `main` branch as-is). Every push runs the tests in `.github/workflows/test.yml`.
 
 ## Project layout
 

@@ -1,0 +1,23 @@
+name: Tests
+
+# GitHub Pages serves this repo straight from the main branch (Settings → Pages → Deploy from a branch),
+# so this workflow only runs the tests on every push.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm test
