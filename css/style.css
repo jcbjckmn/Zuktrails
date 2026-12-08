@@ -168,3 +168,13 @@ path.leaflet-interactive:focus { outline: none; }
   .panel.collapsed .grip-icon { transform: rotate(-135deg); }
   .leaflet-bottom.leaflet-left { bottom: 56px; }
 }
+
+/* ---------- camping ---------- */
+.tent-icon { background: none; border: 0; }
+.tent-icon svg { display: block; filter: drop-shadow(0 1px 2px rgba(0,0,0,0.35)); }
+.legend-tent {
+  flex: none; width: 18px; height: 18px; margin: 0 2px; border-radius: 50%;
+  background: #fff; border: 2px solid #a0702a; box-sizing: border-box;
+}
+.pop-list { margin: 6px 0 0; padding-left: 18px; font-size: 12px; }
+.pop-list li { margin-bottom: 3px; }

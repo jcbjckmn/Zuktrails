@@ -15,7 +15,7 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Inter:wght@400;500;600&display=swap">
-  <link rel="stylesheet" href="css/style.css?v=7">
+  <link rel="stylesheet" href="css/style.css?v=8">
 </head>
 <body>
   <div id="map" aria-label="Trail map"></div>
@@ -46,6 +46,11 @@
         <label class="check"><input type="checkbox" id="src-osm" checked> Unofficial dirt roads (OpenStreetMap)</label>
       </fieldset>
 
+      <fieldset class="field">
+        <legend>Camping</legend>
+        <label class="check"><input type="checkbox" id="src-camp"> Where dispersed camping is allowed</label>
+      </fieldset>
+
       <label class="check"><input type="checkbox" id="onlyMine"> Only show routes I can drive</label>
 
       <button id="locate" class="btn">Show trails near me</button>
@@ -56,6 +61,10 @@
 
       <ul id="legend" class="legend"></ul>
       <ul id="areaLegend" class="legend"></ul>
+      <ul class="legend">
+        <li><i class="swatch-area" style="--c:#a0702a"></i>Dispersed camping allowed (tap for rules)</li>
+        <li><span class="legend-tent" aria-hidden="true"></span>Known Forest Service campsite</li>
+      </ul>
 
       <p class="fine">
         Open/closed here means <strong>legally designated</strong> on the official Motor Vehicle Use Maps
@@ -66,7 +75,7 @@
   </aside>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <script type="module" src="js/app.js?v=7"></script>
+  <script type="module" src="js/app.js?v=8"></script>
   <script>
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function () {});
   </script>

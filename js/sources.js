@@ -184,6 +184,34 @@ export async function fetchAreas(bounds, zoom, signal) {
   return { areas: results.flatMap((r) => (r.status === 'fulfilled' ? r.value : [])), failed };
 }
 
+// ---------- dispersed camping ----------
+// BLM + National Forest land (from BLM's national Surface Management Agency map), and known
+// Forest Service dispersed camping spots (Recreation Opportunities).
+const SMA = { id: 'sma', url: 'https://gis.blm.gov/arcgis/rest/services/lands/BLM_Natl_SMA_LimitedScale/MapServer/1', where: "ADMIN_AGENCY_CODE IN ('BLM','USFS')", fields: 'OBJECTID,ADMIN_AGENCY_CODE,ADMIN_UNIT_NAME,ADMIN_ST' };
+const FS_CAMP = { id: 'fs-camp', url: 'https://apps.fs.usda.gov/arcx/rest/services/EDW/EDW_RecreationOpportunities_01/MapServer/0', where: "markeractivity = 'Dispersed Camping'" };
+
+export async function fetchCamping(bounds, zoom, signal) {
+  const [lands, sites] = await Promise.allSettled([
+    queryFeatures(SMA, bounds, zoom, signal),
+    queryFeatures(FS_CAMP, bounds, zoom, signal),
+  ]);
+  if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
+  return {
+    failed: [lands, sites].filter((r) => r.status === 'rejected').length,
+    lands: lands.status === 'fulfilled'
+      ? lands.value.features.filter((f) => f.geometry).map((f) => ({
+        key: `camp:${f.properties.OBJECTID}`,
+        kind: f.properties.ADMIN_AGENCY_CODE === 'BLM' ? 'campBLM' : 'campFS',
+        name: f.properties.ADMIN_AGENCY_CODE === 'BLM' ? 'BLM land' : 'National Forest',
+        geometry: f.geometry,
+      }))
+      : [],
+    sites: sites.status === 'fulfilled'
+      ? sites.value.features.filter((f) => f.geometry?.type === 'Point').map((f) => ({ key: `site:${f.properties.objectid}`, props: f.properties, geometry: f.geometry }))
+      : [],
+  };
+}
+
 export async function fetchHuntUnits(bounds, zoom, signal) {
   if (!overlaps(bounds, HUNT_SOURCE.box)) return [];
   const res = await queryFeatures(HUNT_SOURCE, bounds, zoom, signal);

@@ -39,6 +39,18 @@ ZukTrails is an installable web app (PWA). On Android it installs as a real app 
 
 The app works without signal for areas you've already looked at, since recently viewed map tiles and trails are kept on the phone.
 
+## Dispersed camping
+
+Check **Where dispersed camping is allowed** to shade the land where free camping outside campgrounds is generally OK:
+
+- **BLM and National Forest land** (from BLM's national Surface Management Agency map)
+- **Utah trust land:** up to 15 days without a permit, and not within 100 ft of water
+- **Idaho endowment land:** up to 14 days in any 28, then move 5+ miles
+
+Tap the tan shading for that land's rules. Tent markers are known Forest Service dispersed camping spots, with season, status and restrictions.
+
+National parks, wildlife refuges, state parks, private and tribal land aren't shaded. Local closure orders and "designated sites only" areas aren't in the data, so check signs and the local office.
+
 ## Extra for Utah and Idaho
 
 **Utah**

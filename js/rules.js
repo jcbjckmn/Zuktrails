@@ -106,6 +106,46 @@ export function classifyIdahoLand(p) {
   }
 }
 
+// Dispersed camping rules by land type (shown when you tap the camping shading).
+export const CAMPING = {
+  campBLM: {
+    title: 'Dispersed camping allowed (BLM land)',
+    rules: [
+      'Free camping on most BLM land outside developed recreation sites, unless signs say otherwise.',
+      'Usually up to 14 days within a 28-day period. After that, move at least 25 miles away.',
+      'Use spots that were already camped in, and stay on routes open to your vehicle to get there.',
+      'Pack out all trash. Check for fire restrictions.',
+    ],
+  },
+  campFS: {
+    title: 'Dispersed camping allowed (National Forest)',
+    rules: [
+      'Free camping in most of the forest outside campgrounds and developed sites, unless the forest has a closure order.',
+      'Usually up to 14 days (some forests allow 16).',
+      'Vehicles: park right next to an open road unless the forest’s Motor Vehicle Use Map shows a dispersed-camping corridor, which lets you drive a set distance off the road to camp.',
+      'Some popular areas only allow camping at designated sites. Check the forest’s current orders.',
+    ],
+  },
+  trustUT: {
+    title: 'Camping allowed (Utah trust land)',
+    rules: [
+      'Low-impact camping without a permit is allowed.',
+      'Up to 15 consecutive days in one spot. Then stay off trust lands within 5 miles for 15 days.',
+      'Don’t camp within 100 ft of any water source.',
+      'Vehicles only on roads with public access rights.',
+    ],
+  },
+  endowID: {
+    title: 'Camping allowed (Idaho endowment land)',
+    rules: [
+      'Temporary camping is allowed, unless the area is posted “closed to camping”.',
+      'Up to 14 days within any 28 days. Then move camp and all gear more than 5 miles.',
+      'Don’t leave belongings unattended for more than 48 hours.',
+      'Campfires only in a ring 3 ft wide or smaller, and follow fire restrictions.',
+    ],
+  },
+};
+
 // Idaho Fish & Game motorized hunting rule: Aug 30 – Dec 1 in listed hunt units.
 export function inIdahoHuntSeason(date) {
   const x = (date.getMonth() + 1) * 100 + date.getDate();

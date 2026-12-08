@@ -1,8 +1,8 @@
 import {
   VEHICLES, FS_CLASSES, STATUS, STATUS_ORDER, AREAS, evaluate, datesField, checkDates,
-  areaAt, midpoint, pointInGeometry, inIdahoHuntSeason,
+  areaAt, midpoint, pointInGeometry, inIdahoHuntSeason, CAMPING,
 } from './rules.js';
-import { SOURCES, fetchSource, fetchAreas, fetchOSM, fetchHuntUnits, overlaps, agencyLabel } from './sources.js';
+import { SOURCES, fetchSource, fetchAreas, fetchOSM, fetchHuntUnits, fetchCamping, overlaps, agencyLabel } from './sources.js';
 
 const MIN_ZOOM = 10; // below this the boxes get too big for the services
 const OSM_MIN_ZOOM = 13; // unofficial tracks come from detailed map tiles; load them when zoomed in
@@ -34,7 +34,10 @@ L.control.zoom({ position: 'topright' }).addTo(map);
 L.control.layers({ Topo: topo, Streets: streets, Satellite: satellite }, null, { position: 'topright' }).addTo(map);
 L.control.scale({ imperial: true, metric: false, position: 'bottomright' }).addTo(map);
 
+map.createPane('camp').style.zIndex = 340; // camping shading, lowest
 map.createPane('areas').style.zIndex = 350; // under the routes
+map.createPane('sites').style.zIndex = 450; // campsite markers above routes
+const campLayer = L.layerGroup().addTo(map);
 const areaLayer = L.layerGroup().addTo(map);
 const routeLayer = L.layerGroup().addTo(map);
 let features = []; // official routes
@@ -42,6 +45,8 @@ let tracks = []; // unofficial OSM tracks
 let areas = []; // OHV areas + land ownership
 let areasVersion = 0;
 let huntUnits = []; // Idaho motorized hunting rule units
+let campLands = []; // BLM + National Forest land for the camping overlay
+let campSites = []; // known Forest Service dispersed camping spots
 let selectedKey = null;
 
 // ---------- controls ----------
@@ -58,6 +63,7 @@ $('src-usfs').checked = store.get('usfs', true);
 $('src-blm').checked = store.get('blm', true);
 $('src-osm').checked = store.get('osm', true);
 $('src-state').checked = store.get('state', true);
+$('src-camp').checked = store.get('camp', false);
 $('src-areas').checked = store.get('areas', true);
 $('onlyMine').checked = store.get('onlyMine', false);
 
@@ -77,7 +83,7 @@ $('areaLegend').innerHTML = ['open', 'existing', 'closed']
 vehicleSel.addEventListener('change', () => { store.set('vehicle', vehicleSel.value); draw(); });
 $('date').addEventListener('change', draw);
 $('onlyMine').addEventListener('change', (e) => { store.set('onlyMine', e.target.checked); draw(); });
-for (const g of ['usfs', 'blm', 'state', 'osm', 'areas']) {
+for (const g of ['usfs', 'blm', 'state', 'osm', 'areas', 'camp']) {
   $('src-' + g).addEventListener('change', (e) => { store.set(g, e.target.checked); load(); });
 }
 
@@ -130,6 +136,7 @@ async function load() {
     state: $('src-state').checked,
     osm: $('src-osm').checked && map.getZoom() >= OSM_MIN_ZOOM,
     areas: $('src-areas').checked,
+    camp: $('src-camp').checked,
   };
   controller = new AbortController();
   const signal = controller.signal;
@@ -157,11 +164,12 @@ async function load() {
   });
 
   // Areas are needed to judge OSM tracks even when the shading is hidden.
-  const areaJob = (want.areas || want.osm)
+  const areaJob = (want.areas || want.osm || want.camp)
     ? fetchAreas(box, zoom, signal).then((r) => {
       if (signal.aborted) return;
       areas = r.areas;
       areasVersion++;
+      drawCamping();
       if (r.failed) errors.add('OHV area');
       draw();
     }).catch((err) => { if (err.name !== 'AbortError') errors.add('OHV area'); })
@@ -180,7 +188,17 @@ async function load() {
     .then((units) => { if (!signal.aborted) { huntUnits = units; draw(); } })
     .catch(() => { huntUnits = []; });
 
-  await Promise.allSettled([official, areaJob, osmJob, huntJob]);
+  const campJob = want.camp
+    ? fetchCamping(box, zoom, signal).then((r) => {
+      if (signal.aborted) return;
+      campLands = r.lands;
+      campSites = r.sites;
+      if (r.failed) errors.add('camping');
+      drawCamping();
+    }).catch((err) => { if (err.name !== 'AbortError') errors.add('camping'); })
+    : Promise.resolve((campLands = [], campSites = [], drawCamping()));
+
+  await Promise.allSettled([official, areaJob, osmJob, huntJob, campJob]);
   if (signal.aborted) return;
 
   const stateCount = features.filter((f) => f.agency.startsWith('UT-')).length;
@@ -190,6 +208,9 @@ async function load() {
   msg += ' in view.';
   const openAreas = areas.filter((a) => a.kind === 'open').length;
   if (want.areas && openAreas) msg += ` ${openAreas} drive-anywhere area${openAreas > 1 ? 's' : ''}.`;
+  if (want.camp) msg += campLands.length || campSites.length
+    ? ` Camping shown (tan)${campSites.length ? `, ${campSites.length} known campsite${campSites.length > 1 ? 's' : ''}` : ''}.`
+    : ' No BLM or National Forest land here for dispersed camping.';
   if ($('src-osm').checked && !want.osm) msg += ` Zoom in ${OSM_MIN_ZOOM - map.getZoom()} more step${OSM_MIN_ZOOM - map.getZoom() > 1 ? 's' : ''} to see unofficial dirt roads.`;
   if (want.state && zoom < 11 && overlaps(box, [-114.1, 36.9, -109.0, 42.1])) msg += ' Zoom in one more step for Utah county roads.';
   if (huntUnits.length && inIdahoHuntSeason(tripDate())) msg += ' Idaho motorized hunting rule is in effect on your trip date (orange outlines).';
@@ -199,6 +220,70 @@ async function load() {
 }
 
 // ---------- drawing ----------
+// ---------- dispersed camping overlay ----------
+const CAMP_COLOR = '#a0702a';
+const tentIcon = L.divIcon({
+  className: 'tent-icon',
+  html: '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="#fff" stroke="#a0702a" stroke-width="2"/><path d="M5 17 L12 6 L19 17 Z M12 6 L12 17 M9.5 17 L12 12.5 L14.5 17" fill="none" stroke="#7a4f12" stroke-width="1.8" stroke-linejoin="round"/></svg>',
+  iconSize: [22, 22],
+  iconAnchor: [11, 11],
+});
+
+function drawCamping() {
+  campLayer.clearLayers();
+  if (!$('src-camp').checked) return;
+  const shade = (geometry, kind) => {
+    const layer = L.geoJSON(geometry, {
+      pane: 'camp',
+      style: { color: CAMP_COLOR, weight: 0.8, opacity: 0.5, fillColor: CAMP_COLOR, fillOpacity: 0.16 },
+    });
+    layer.on('click', (ev) => L.popup({ maxWidth: 320 }).setLatLng(ev.latlng).setContent(campPopupHTML(kind, ev.latlng)).openOn(map));
+    campLayer.addLayer(layer);
+  };
+  for (const land of campLands) shade(land.geometry, land.kind);
+  // State lands where camping is allowed (Utah trust land, Idaho endowment land).
+  for (const a of areas) if (a.kind === 'trustUT' || a.kind === 'endowID') shade(a.geometry, a.kind);
+  for (const site of campSites) {
+    const [lng, lat] = site.geometry.coordinates;
+    L.marker([lat, lng], { icon: tentIcon, pane: 'sites', title: site.props.recareaname || 'Dispersed camping' })
+      .bindPopup(() => sitePopupHTML(site.props, lat, lng), { maxWidth: 320 })
+      .addTo(campLayer);
+  }
+}
+
+function campPopupHTML(kind, latlng) {
+  const c = CAMPING[kind];
+  const nav = `https://www.google.com/maps/dir/?api=1&destination=${latlng.lat.toFixed(5)},${latlng.lng.toFixed(5)}`;
+  return `<div class="pop">
+      <div class="pop-title">${esc(c.title)}</div>
+      <ul class="pop-list">${c.rules.map((r) => `<li>${esc(r)}</li>`).join('')}</ul>
+      <div class="pop-note">Not allowed in campgrounds you’d have to pay for, posted closures, wilderness parking areas, or anywhere signs say no camping. Rules change, so check with the local office.</div>
+      <div class="pop-links"><a href="${nav}" target="_blank" rel="noopener">Directions here</a></div>
+    </div>`;
+}
+
+const stripHTML = (html) => {
+  const d = document.createElement('div');
+  d.innerHTML = String(html || '');
+  return d.textContent.replace(/\s+/g, ' ').trim();
+};
+
+function sitePopupHTML(p, lat, lng) {
+  const desc = stripHTML(p.recareadescription);
+  const short = desc.length > 280 ? desc.slice(0, 277) + '…' : desc;
+  const season = p.open_season_start && p.open_season_end ? `${p.open_season_start} – ${p.open_season_end}` : '';
+  const status = p.openstatus ? String(p.openstatus).toLowerCase() : '';
+  const nav = `https://www.google.com/maps/dir/?api=1&destination=${lat.toFixed(5)},${lng.toFixed(5)}`;
+  return `<div class="pop">
+      <div class="pop-title">${esc(p.recareaname || 'Dispersed camping')}</div>
+      <div class="pop-sub">Forest Service dispersed camping${p.forestname ? ' · ' + esc(p.forestname) : ''}</div>
+      ${status ? `<div class="pop-verdict" style="--c:${status === 'open' ? '#2f9e44' : '#c92a2a'}"><b>Status:</b> ${esc(status)}</div>` : ''}
+      ${short ? `<div class="pop-note">${esc(short)}</div>` : ''}
+      ${rowsTable([['Season', season], ['Restrictions', stripHTML(p.restrictions)], ['Fees', stripHTML(p.feedescription)]])}
+      <div class="pop-links"><a href="${nav}" target="_blank" rel="noopener">Directions here</a>${p.recareaurl ? ` · <a href="${esc(p.recareaurl)}" target="_blank" rel="noopener">Forest Service page</a>` : ''}</div>
+    </div>`;
+}
+
 function drawAreas() {
   areaLayer.clearLayers();
   if (inIdahoHuntSeason(tripDate())) {
