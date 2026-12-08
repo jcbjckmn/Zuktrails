@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>ZukTrails</title>
+  <meta name="description" content="Off-road trails on public land: where they are, whether they're open, and what can legally drive them.">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Inter:wght@400;500;600&display=swap">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div id="map" aria-label="Trail map"></div>
+
+  <aside id="panel" class="panel">
+    <button id="panelToggle" class="panel-grip" aria-expanded="true" aria-controls="panelBody">
+      <span class="brand">Zuk<span>Trails</span></span>
+      <span class="grip-icon" aria-hidden="true"></span>
+    </button>
+
+    <div id="panelBody" class="panel-body">
+      <label class="field">
+        <span>What are you driving?</span>
+        <select id="vehicle"></select>
+      </label>
+
+      <label class="field">
+        <span>Trip date</span>
+        <input id="date" type="date">
+      </label>
+
+      <fieldset class="field">
+        <legend>Land</legend>
+        <label class="check"><input type="checkbox" id="src-usfs" checked> National Forest (USFS)</label>
+        <label class="check"><input type="checkbox" id="src-blm" checked> BLM land</label>
+      </fieldset>
+
+      <label class="check"><input type="checkbox" id="onlyMine"> Only show routes I can drive</label>
+
+      <button id="locate" class="btn">Show trails near me</button>
+
+      <p id="status" class="status" role="status">Zoom in to load trails.</p>
+
+      <ul id="legend" class="legend"></ul>
+
+      <p class="fine">
+        Open/closed here means <strong>legally designated</strong> on the official Motor Vehicle Use Maps
+        and BLM travel plans, not road conditions. Snow, mud, fire and emergency closures aren't included:
+        call the ranger district before you go.
+      </p>
+    </div>
+  </aside>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

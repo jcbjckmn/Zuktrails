@@ -1,0 +1,11 @@
+{
+  "name": "zuktrails",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Map of off-road trails on public land: open/closed and what vehicles can drive them.",
+  "type": "module",
+  "scripts": {
+    "start": "npx --yes serve -l 5173 .",
+    "test": "node --test"
+  }
+}
