@@ -5,7 +5,7 @@ import {
 import { SOURCES, fetchSource, fetchAreas, fetchOSM } from './sources.js';
 
 const MIN_ZOOM = 10; // below this the boxes get too big for the services
-const OSM_MIN_ZOOM = 11; // OpenStreetMap tracks are dense; only load them a bit closer in
+const OSM_MIN_ZOOM = 13; // unofficial tracks come from detailed map tiles; load them when zoomed in
 const $ = (id) => document.getElementById(id);
 
 // ---------- saved settings (per browser, optional) ----------
@@ -182,7 +182,7 @@ async function load() {
   msg += ' in view.';
   const openAreas = areas.filter((a) => a.kind === 'open').length;
   if (want.areas && openAreas) msg += ` ${openAreas} drive-anywhere area${openAreas > 1 ? 's' : ''}.`;
-  if ($('src-osm').checked && !want.osm) msg += ' Zoom in one more step to see unofficial dirt roads.';
+  if ($('src-osm').checked && !want.osm) msg += ` Zoom in ${OSM_MIN_ZOOM - map.getZoom()} more step${OSM_MIN_ZOOM - map.getZoom() > 1 ? 's' : ''} to see unofficial dirt roads.`;
   if (truncated) msg += ' Some were cut off: zoom in to see all.';
   if (errors.size) msg += ` Couldn’t reach ${[...errors].join(', ')} data right now.`;
   setStatus(msg, errors.size > 0 && features.length === 0 && tracks.length === 0);
@@ -290,7 +290,7 @@ function popupHTML(f, e, v, date, latlng) {
 
   const body = f.agency === 'USFS' ? fsTable(f.props, date) : f.agency === 'OSM' ? osmTable(f) : blmTable(f.props);
   const nav = `https://www.google.com/maps/dir/?api=1&destination=${latlng.lat.toFixed(5)},${latlng.lng.toFixed(5)}`;
-  const osmLink = f.osmId ? ` · <a href="https://www.openstreetmap.org/way/${f.osmId}" target="_blank" rel="noopener">View on OpenStreetMap</a>` : '';
+  const osmLink = f.agency === 'OSM' ? ` · <a href="https://www.openstreetmap.org/query?lat=${latlng.lat.toFixed(5)}&lon=${latlng.lng.toFixed(5)}#map=17/${latlng.lat.toFixed(5)}/${latlng.lng.toFixed(5)}" target="_blank" rel="noopener">Details on OpenStreetMap</a>` : '';
   return `${head}${body}
       <div class="pop-links"><a href="${nav}" target="_blank" rel="noopener">Directions here</a>${osmLink}</div>
     </div>`;

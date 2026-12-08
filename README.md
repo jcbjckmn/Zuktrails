@@ -50,7 +50,7 @@ Both are free public map services, queried live for whatever area is on screen (
 
 - **BLM OHV area designations**: published per state (Colorado, Utah, Arizona, California, Oregon/Washington). These areas show where you can drive anywhere, where any existing route is OK, and where everything is closed. Other states don't publish this data yet.
 - **Forest Service land ownership** (`EDW_BasicOwnership_01`): used to tell when an unofficial track is on National Forest land.
-- **OpenStreetMap** (via the Overpass API): crowd-mapped dirt roads and tracks (`highway=track` and unpaved roads). Not official. Use them for finding routes, and check signs on the ground.
+- **OpenStreetMap** (read from [OpenFreeMap](https://openfreemap.org)'s free vector tiles): crowd-mapped dirt tracks and unpaved roads. They appear at zoom 13 and closer. Not official. Use them for finding routes, and check signs on the ground.
 
 **Important:** "Open" means legally designated open. It does not mean the road is passable. Snow, mud, washouts, fire and emergency closures aren't in either dataset, so call the ranger district or BLM field office before a trip. BLM doesn't publish season dates nationally, so seasonal BLM routes show as blue.
 

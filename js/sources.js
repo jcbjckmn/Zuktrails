@@ -100,50 +100,113 @@ export async function fetchAreas(bounds, zoom, signal, classify) {
   return { areas: results.flatMap((r) => (r.status === 'fulfilled' ? r.value : [])), failed };
 }
 
-// Unofficial dirt roads and tracks from OpenStreetMap (via the Overpass API).
-const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
+// Unofficial dirt roads and tracks from OpenStreetMap, read from OpenFreeMap's free vector tiles.
+// Tiles come from a CDN, so they're fast, reliable, and the service worker can keep them for offline use.
+const OFM_TILEJSON = 'https://tiles.openfreemap.org/planet';
+const OFM_ZOOM = 14; // dirt tracks are only in the most detailed tiles
+const MAX_TILES = 160;
+let tileTemplate = null;
+let libs = null;
+const tileCache = new Map(); // "z/x/y" -> Promise<features[]>
 
-export async function fetchOSM(bounds, signal) {
-  const bb = [bounds.south, bounds.west, bounds.north, bounds.east].map((x) => x.toFixed(5)).join(',');
-  const q = `[out:json][timeout:25];(
-    way["highway"="track"](${bb});
-    way["highway"="unclassified"]["surface"~"^(unpaved|dirt|gravel|ground|earth|sand|rock|compacted|fine_gravel|mud)$"](${bb});
-  );out tags geom 4000;`;
-  let lastErr;
-  for (const base of OVERPASS) {
-    try {
-      const res = await fetch(base, { method: 'POST', body: new URLSearchParams({ data: q }), signal });
-      if (!res.ok) throw new Error(`OpenStreetMap: HTTP ${res.status}`);
-      const data = await res.json();
-      const ways = (data.elements || []).filter((el) => el.type === 'way' && el.geometry?.length > 1);
-      return {
-        truncated: ways.length >= 4000,
-        features: ways.map((w) => {
-          const coords = w.geometry.map((g) => [g.lon, g.lat]);
-          const t = w.tags || {};
-          return {
-            key: `osm:${w.id}`,
-            agency: 'OSM',
-            kind: 'Track',
-            osmId: w.id,
-            name: t.name || (t.ref ? `Track ${t.ref}` : 'Unofficial dirt road'),
-            number: t.ref || '',
-            unit: 'OpenStreetMap',
-            miles: lengthMiles(coords),
-            geometry: { type: 'LineString', coordinates: coords },
-            props: t,
-          };
-        }),
-      };
-    } catch (err) {
-      if (err.name === 'AbortError') throw err;
-      lastErr = err;
-    }
-  }
-  throw lastErr;
+const lon2x = (lon, z) => Math.floor(((lon + 180) / 360) * 2 ** z);
+const lat2y = (lat, z) => {
+  const r = (lat * Math.PI) / 180;
+  return Math.floor(((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2) * 2 ** z);
+};
+
+async function loadLibs() {
+  libs ||= Promise.all([
+    import('https://cdn.jsdelivr.net/npm/pbf@4.0.1/+esm'),
+    import('https://cdn.jsdelivr.net/npm/@mapbox/vector-tile@2.0.3/+esm'),
+  ]).then(([pbf, vt]) => ({ Pbf: pbf.default, VectorTile: vt.VectorTile }))
+    .catch((err) => { libs = null; throw err; });
+  return libs;
 }
 
-function lengthMiles(coords) {
+async function getTemplate(signal) {
+  if (!tileTemplate) {
+    const tj = await fetch(OFM_TILEJSON, { signal }).then((r) => r.json());
+    tileTemplate = tj.tiles[0];
+  }
+  return tileTemplate;
+}
+
+// Is this road segment an unofficial dirt road we want? (OpenMapTiles "transportation" layer)
+function isDirtRoad(p) {
+  if (p.class === 'track') return true;
+  return p.class === 'minor' && p.surface === 'unpaved';
+}
+
+async function fetchTile(x, y, signal) {
+  const key = `${OFM_ZOOM}/${x}/${y}`;
+  if (!tileCache.has(key)) {
+    const job = (async () => {
+      const [{ Pbf, VectorTile }, tpl] = await Promise.all([loadLibs(), getTemplate(signal)]);
+      const url = tpl.replace('{z}', OFM_ZOOM).replace('{x}', x).replace('{y}', y);
+      const res = await fetch(url, { signal });
+      if (res.status === 204 || res.status === 404) return []; // empty ocean/desert tile
+      if (!res.ok) throw new Error(`OpenStreetMap tiles: HTTP ${res.status}`);
+      const tile = new VectorTile(new Pbf(await res.arrayBuffer()));
+      const layer = tile.layers.transportation;
+      const out = [];
+      for (let i = 0; layer && i < layer.length; i++) {
+        const f = layer.feature(i);
+        if (f.type !== 2 || !isDirtRoad(f.properties)) continue;
+        const gj = f.toGeoJSON(x, y, OFM_ZOOM);
+        const p = { ...f.properties, highway: f.properties.class === 'track' ? 'track' : 'unclassified' };
+        out.push({
+          key: `osm:${key}:${i}`,
+          agency: 'OSM',
+          kind: 'Track',
+          name: p.class === 'track' ? 'Unofficial dirt track' : 'Unofficial dirt road',
+          number: '',
+          unit: 'OpenStreetMap',
+          miles: lengthMiles(gj.geometry),
+          geometry: gj.geometry,
+          props: p,
+        });
+      }
+      return out;
+    })();
+    tileCache.set(key, job);
+    job.catch(() => tileCache.delete(key)); // don't remember failures
+    if (tileCache.size > 600) tileCache.delete(tileCache.keys().next().value);
+  }
+  return tileCache.get(key);
+}
+
+export async function fetchOSM(bounds, signal) {
+  const x0 = lon2x(bounds.west, OFM_ZOOM), x1 = lon2x(bounds.east, OFM_ZOOM);
+  const y0 = lat2y(bounds.north, OFM_ZOOM), y1 = lat2y(bounds.south, OFM_ZOOM);
+  const tiles = [];
+  for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) tiles.push([x, y]);
+  // Nearest the center first, so a cut-off still shows the middle of the screen.
+  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+  tiles.sort((a, b) => Math.hypot(a[0] - cx, a[1] - cy) - Math.hypot(b[0] - cx, b[1] - cy));
+  const wanted = tiles.slice(0, MAX_TILES);
+
+  // Fetch 8 tiles at a time.
+  const results = [];
+  let next = 0;
+  await Promise.all(Array.from({ length: 8 }, async () => {
+    while (next < wanted.length) {
+      const [x, y] = wanted[next++];
+      results.push(await fetchTile(x, y, signal).then((v) => ({ ok: true, v }), (e) => ({ ok: false, e })));
+    }
+  }));
+  if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
+  const ok = results.filter((r) => r.ok);
+  if (!ok.length && results.length) throw results[0].e;
+  return { truncated: tiles.length > MAX_TILES || ok.length < results.length, features: ok.flatMap((r) => r.v) };
+}
+
+function lengthMiles(geom) {
+  const lines = geom.type === 'LineString' ? [geom.coordinates] : geom.type === 'MultiLineString' ? geom.coordinates : [];
+  return lines.reduce((sum, l) => sum + lineMiles(l), 0);
+}
+
+function lineMiles(coords) {
   let m = 0;
   for (let i = 1; i < coords.length; i++) {
     const [lng1, lat1] = coords[i - 1];

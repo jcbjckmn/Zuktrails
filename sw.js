@@ -3,16 +3,16 @@
 // - Leaflet + fonts: cached after first load.
 // - Map tiles + trail data: network first, with recently viewed areas kept for offline use.
 
-const VERSION = 'v2';
+const VERSION = 'v3';
 const SHELL = `zt-shell-${VERSION}`;
 const RUNTIME = `zt-runtime-${VERSION}`;
-const RUNTIME_MAX = 600; // tiles + trail responses kept for offline
+const RUNTIME_MAX = 1500; // map tiles + trail responses kept for offline
 
 const SHELL_FILES = [
   './',
   'index.html',
-  'css/style.css?v=5',
-  'js/app.js?v=5',
+  'css/style.css?v=6',
+  'js/app.js?v=6',
   'js/rules.js',
   'js/sources.js',
   'manifest.webmanifest',
@@ -73,7 +73,7 @@ self.addEventListener('fetch', (event) => {
   if (url.origin === self.location.origin) {
     // 'no-cache' revalidates with GitHub Pages instead of using a 10-minute-old copy.
     event.respondWith(networkFirst(request, SHELL, { cache: 'no-cache' }));
-  } else if (url.hostname === 'unpkg.com' || url.hostname.endsWith('fonts.googleapis.com') || url.hostname.endsWith('fonts.gstatic.com')) {
+  } else if (url.hostname === 'unpkg.com' || url.hostname === 'cdn.jsdelivr.net' || url.hostname.endsWith('fonts.googleapis.com') || url.hostname.endsWith('fonts.gstatic.com')) {
     event.respondWith(cacheFirst(request));
   } else {
     event.respondWith(networkFirst(request, RUNTIME));
