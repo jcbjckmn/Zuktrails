@@ -1,0 +1,18 @@
+{
+  "id": "./",
+  "name": "ZukTrails",
+  "short_name": "ZukTrails",
+  "description": "Off-road trails on public land: where they are, whether they're open, and what can legally drive them.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#1f1d1a",
+  "theme_color": "#1f1d1a",
+  "categories": ["navigation", "travel", "sports"],
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

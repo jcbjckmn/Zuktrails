@@ -18,6 +18,15 @@ Pick your vehicle and a trip date, pan the map, and every route is colored for y
 
 Dashed lines are trails, solid lines are roads. Tap any route for every vehicle class, its season dates, and a directions link.
 
+## Install it on your phone
+
+ZukTrails is an installable web app (PWA). On Android it installs as a real app with its own icon in the app drawer and opens full screen.
+
+- **Samsung / Android (Chrome or Samsung Internet):** open https://jcbjckmn.github.io/Zuktrails/ and tap **Install ZukTrails app** in the panel. You can also use the browser menu: **Install app** in Chrome, or **Add page to → Apps screen** in Samsung Internet.
+- **iPhone (Safari):** tap Share, then **Add to Home Screen**.
+
+The app works without signal for areas you've already looked at, since recently viewed map tiles and trails are kept on the phone.
+
 ## Where the data comes from
 
 Both are free public map services, queried live for whatever area is on screen (zoom 10 or closer):

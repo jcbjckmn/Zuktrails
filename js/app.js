@@ -237,4 +237,38 @@ function blmTable(p) {
     <div class="pop-note">BLM doesn’t publish season dates nationally. Check with the local field office.</div>`;
 }
 
+// ---------- install as an app ----------
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js').catch(() => { /* app still works without it */ });
+}
+
+const standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+let installPrompt = null;
+
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  installPrompt = e;
+  $('install').hidden = false;
+  $('installHelp').hidden = true;
+});
+
+$('install').addEventListener('click', async () => {
+  if (!installPrompt) return;
+  installPrompt.prompt();
+  await installPrompt.userChoice;
+  installPrompt = null;
+  $('install').hidden = true;
+});
+
+window.addEventListener('appinstalled', () => {
+  $('install').hidden = true;
+  $('installHelp').hidden = true;
+});
+
+// iPhones never fire beforeinstallprompt, so show the manual steps there.
+if (!standalone && /iphone|ipad|ipod/i.test(navigator.userAgent)) {
+  $('installHelp').textContent = 'To install: tap Share, then “Add to Home Screen”.';
+  $('installHelp').hidden = false;
+}
+
 load();

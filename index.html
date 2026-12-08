@@ -5,6 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>ZukTrails</title>
   <meta name="description" content="Off-road trails on public land: where they are, whether they're open, and what can legally drive them.">
+  <meta name="theme-color" content="#1f1d1a">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="ZukTrails">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Inter:wght@400;500;600&display=swap">
@@ -39,6 +46,8 @@
       <label class="check"><input type="checkbox" id="onlyMine"> Only show routes I can drive</label>
 
       <button id="locate" class="btn">Show trails near me</button>
+      <button id="install" class="btn btn-ghost" hidden>Install ZukTrails app</button>
+      <p id="installHelp" class="fine" hidden></p>
 
       <p id="status" class="status" role="status">Zoom in to load trails.</p>
 
