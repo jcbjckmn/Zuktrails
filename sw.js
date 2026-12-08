@@ -11,8 +11,8 @@ const RUNTIME_MAX = 600; // tiles + trail responses kept for offline
 const SHELL_FILES = [
   './',
   'index.html',
-  'css/style.css',
-  'js/app.js',
+  'css/style.css?v=4',
+  'js/app.js?v=4',
   'js/rules.js',
   'js/sources.js',
   'manifest.webmanifest',

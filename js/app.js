@@ -238,10 +238,7 @@ function blmTable(p) {
 }
 
 // ---------- install as an app ----------
-if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('sw.js').catch(() => { /* app still works without it */ });
-}
-
+// (The service worker is registered from index.html so it starts even if this file is stale.)
 const standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
 let installPrompt = null;
 
