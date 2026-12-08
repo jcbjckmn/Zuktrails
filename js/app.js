@@ -126,8 +126,9 @@ map.on('moveend', scheduleLoad);
 async function load() {
   controller?.abort();
   if (map.getZoom() < MIN_ZOOM) {
-    features = []; tracks = []; areas = []; huntUnits = []; areasVersion++;
+    features = []; tracks = []; areas = []; huntUnits = []; campLands = []; campSites = []; areasVersion++;
     draw();
+    drawCamping();
     return setStatus('Zoom in closer to load trails.');
   }
   const want = {
@@ -148,75 +149,112 @@ async function load() {
 
   const errors = new Set();
   let truncated = false;
+  const pending = new Set();
 
-  // Official routes, OHV areas and OSM tracks load in parallel and draw as each arrives.
-  const official = Promise.allSettled(active.map((s) => fetchSource(s, box, zoom, signal))).then((results) => {
-    if (signal.aborted) return;
+  // Redraw at most once per frame while results stream in.
+  let drawQueued = false;
+  const queueDraw = () => {
+    if (drawQueued) return;
+    drawQueued = true;
+    requestAnimationFrame(() => { drawQueued = false; if (!signal.aborted) draw(); });
+  };
+
+  const report = () => {
+    const stateCount = features.filter((f) => f.agency.startsWith('UT-')).length;
+    let msg = `${features.length - stateCount} official routes`;
+    if (stateCount) msg += `, ${stateCount} Utah trails & county roads`;
+    if (want.osm) msg += `, ${tracks.length} unofficial`;
+    msg += ' in view.';
+    const openAreas = areas.filter((a) => a.kind === 'open').length;
+    if (want.areas && openAreas) msg += ` ${openAreas} drive-anywhere area${openAreas > 1 ? 's' : ''}.`;
+    if (want.camp && !pending.has('camping')) {
+      msg += campLands.length || campSites.length
+        ? ` Camping shown (tan)${campSites.length ? `, ${campSites.length} known campsite${campSites.length > 1 ? 's' : ''}` : ''}.`
+        : ' No BLM or National Forest land here for dispersed camping.';
+    }
+    if ($('src-osm').checked && !want.osm) msg += ` Zoom in ${OSM_MIN_ZOOM - zoom} more step${OSM_MIN_ZOOM - zoom > 1 ? 's' : ''} to see unofficial dirt roads.`;
+    const utRoads = SOURCES.find((x) => x.id === 'ut-roads');
+    if (want.state && zoom < utRoads.minZoom && overlaps(box, utRoads.box)) msg += ` Zoom in ${utRoads.minZoom - zoom} more step${utRoads.minZoom - zoom > 1 ? 's' : ''} for Utah county roads.`;
+    if (huntUnits.length && inIdahoHuntSeason(tripDate())) msg += ' Idaho motorized hunting rule is in effect on your trip date (orange outlines).';
+    if (truncated) msg += ' Some were cut off: zoom in to see all.';
+    if (errors.size) msg += ` Couldn’t reach ${[...errors].join(', ')} data right now.`;
+    if (pending.size) msg += ` Still loading ${[...pending].join(', ')}…`;
+    setStatus(msg, !pending.size && errors.size > 0 && features.length === 0 && tracks.length === 0);
+  };
+
+  const track = (label, job) => {
+    pending.add(label);
+    return job.finally(() => { pending.delete(label); if (!signal.aborted) report(); });
+  };
+
+  // Route sources load one by one and draw as each arrives. Routes from sources still loading
+  // stay on screen from the last load, so panning doesn't make everything blink.
+  const bySource = new Map();
+  for (const f of features) {
+    const id = f.key.slice(0, f.key.indexOf(':'));
+    if (!bySource.has(id)) bySource.set(id, []);
+    bySource.get(id).push(f);
+  }
+  for (const id of [...bySource.keys()]) if (!active.some((x) => x.id === id)) bySource.delete(id);
+  const rebuild = () => {
     const seen = new Set();
-    const next = [];
-    results.forEach((r, i) => {
-      if (r.status === 'rejected') { if (r.reason?.name !== 'AbortError') errors.add(active[i].agency); return; }
-      truncated ||= r.value.truncated;
-      for (const f of r.value.features) if (!seen.has(f.key)) { seen.add(f.key); next.push(f); }
-    });
-    features = next;
-    draw();
-  });
+    features = [];
+    for (const list of bySource.values()) for (const f of list) if (!seen.has(f.key)) { seen.add(f.key); features.push(f); }
+    queueDraw();
+  };
+  rebuild();
 
-  // Areas are needed to judge OSM tracks even when the shading is hidden.
+  const labelFor = (x) => (x.agency === 'UT-ROAD' ? 'Utah county roads' : x.agency === 'UT-TRAIL' ? 'Utah trails' : 'official routes');
+  const routeJobs = active.map((x) => track(labelFor(x), fetchSource(x, box, zoom, signal).then((r) => {
+    if (signal.aborted) return;
+    bySource.set(x.id, r.features);
+    truncated ||= r.truncated;
+    rebuild();
+  }).catch((err) => {
+    if (err.name === 'AbortError') return;
+    errors.add(x.agency.startsWith('UT-') ? 'Utah' : x.agency);
+    bySource.delete(x.id);
+    rebuild();
+  })));
+
+  // Areas are needed to judge OSM tracks and to shade state camping land, even when area shading is hidden.
   const areaJob = (want.areas || want.osm || want.camp)
-    ? fetchAreas(box, zoom, signal).then((r) => {
+    ? track('land data', fetchAreas(box, zoom, signal).then((r) => {
       if (signal.aborted) return;
       areas = r.areas;
       areasVersion++;
+      if (r.failed) errors.add('some land');
       drawCamping();
-      if (r.failed) errors.add('OHV area');
-      draw();
-    }).catch((err) => { if (err.name !== 'AbortError') errors.add('OHV area'); })
+      queueDraw();
+    }).catch((err) => { if (err.name !== 'AbortError') errors.add('land'); }))
     : Promise.resolve((areas = [], areasVersion++));
 
   const osmJob = want.osm
-    ? fetchOSM(box, signal).then((r) => {
+    ? track('unofficial roads', fetchOSM(box, signal).then((r) => {
       if (signal.aborted) return;
       tracks = r.features;
       truncated ||= r.truncated;
-      draw();
-    }).catch((err) => { if (err.name !== 'AbortError') errors.add('OpenStreetMap'); })
+      queueDraw();
+    }).catch((err) => { if (err.name !== 'AbortError') errors.add('OpenStreetMap'); }))
     : Promise.resolve((tracks = []));
 
   const huntJob = fetchHuntUnits(box, zoom, signal)
-    .then((units) => { if (!signal.aborted) { huntUnits = units; draw(); } })
+    .then((units) => { if (!signal.aborted) { huntUnits = units; queueDraw(); } })
     .catch(() => { huntUnits = []; });
 
   const campJob = want.camp
-    ? fetchCamping(box, zoom, signal).then((r) => {
+    ? track('camping', fetchCamping(box, zoom, signal).then((r) => {
       if (signal.aborted) return;
       campLands = r.lands;
       campSites = r.sites;
       if (r.failed) errors.add('camping');
       drawCamping();
-    }).catch((err) => { if (err.name !== 'AbortError') errors.add('camping'); })
+    }).catch((err) => { if (err.name !== 'AbortError') errors.add('camping'); }))
     : Promise.resolve((campLands = [], campSites = [], drawCamping()));
 
-  await Promise.allSettled([official, areaJob, osmJob, huntJob, campJob]);
-  if (signal.aborted) return;
-
-  const stateCount = features.filter((f) => f.agency.startsWith('UT-')).length;
-  let msg = `${features.length - stateCount} official routes`;
-  if (stateCount) msg += `, ${stateCount} Utah trails & county roads`;
-  if (want.osm) msg += `, ${tracks.length} unofficial`;
-  msg += ' in view.';
-  const openAreas = areas.filter((a) => a.kind === 'open').length;
-  if (want.areas && openAreas) msg += ` ${openAreas} drive-anywhere area${openAreas > 1 ? 's' : ''}.`;
-  if (want.camp) msg += campLands.length || campSites.length
-    ? ` Camping shown (tan)${campSites.length ? `, ${campSites.length} known campsite${campSites.length > 1 ? 's' : ''}` : ''}.`
-    : ' No BLM or National Forest land here for dispersed camping.';
-  if ($('src-osm').checked && !want.osm) msg += ` Zoom in ${OSM_MIN_ZOOM - map.getZoom()} more step${OSM_MIN_ZOOM - map.getZoom() > 1 ? 's' : ''} to see unofficial dirt roads.`;
-  if (want.state && zoom < 11 && overlaps(box, [-114.1, 36.9, -109.0, 42.1])) msg += ' Zoom in one more step for Utah county roads.';
-  if (huntUnits.length && inIdahoHuntSeason(tripDate())) msg += ' Idaho motorized hunting rule is in effect on your trip date (orange outlines).';
-  if (truncated) msg += ' Some were cut off: zoom in to see all.';
-  if (errors.size) msg += ` Couldn’t reach ${[...errors].join(', ')} data right now.`;
-  setStatus(msg, errors.size > 0 && features.length === 0 && tracks.length === 0);
+  report();
+  await Promise.allSettled([...routeJobs, areaJob, osmJob, huntJob, campJob]);
+  if (!signal.aborted) report();
 }
 
 // ---------- drawing ----------

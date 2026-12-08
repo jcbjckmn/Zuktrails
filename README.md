@@ -55,7 +55,7 @@ National parks, wildlife refuges, state parks, private and tribal land aren't sh
 
 **Utah**
 - **Trail systems:** motorized routes from Utah's statewide trail database (UGRC), such as the Paiute ATV Trail, Kokopelli, White Rim, Rimrocker, Steelbender and the Great Western Trail. Tap one to see its system name.
-- **County dirt roads:** Class D (county backcountry) and unpaved Class B roads, at zoom 11 and closer. The data flags roads that are 4WD-only, gated, seasonal or authorized-only.
+- **County dirt roads:** Class D (county backcountry) and unpaved Class B roads, at zoom 12 and closer. The data flags roads that are 4WD-only, gated, seasonal or authorized-only.
 - **Land ownership** (Utah Trust Lands Administration) for judging unofficial tracks: private and tribal land show red, and state trust land is gray. Trust land is closed to vehicles except roads with public access rights.
 
 **Idaho**

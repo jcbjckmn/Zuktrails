@@ -22,9 +22,10 @@ export const SOURCES = [
   {
     id: 'ut-trails', agency: 'UT-TRAIL', kind: 'Trail', url: `${UT_TRAILS}/query`, group: 'state', box: STATE_BOX.UT,
     where: "MotorizedAllowed = 'Yes'",
+    fields: 'OBJECTID,PrimaryName,ID,DesignatedUses,SurfaceType,CartoCode,OtherRestrictions,OwnerSteward,County,RecreationArea,SystemName,Comments',
   },
   {
-    id: 'ut-roads', agency: 'UT-ROAD', kind: 'Road', url: `${UT_ROADS}/query`, group: 'state', box: STATE_BOX.UT, minZoom: 11,
+    id: 'ut-roads', agency: 'UT-ROAD', kind: 'Road', url: `${UT_ROADS}/query`, group: 'state', box: STATE_BOX.UT, minZoom: 12,
     where: "(STATUS IS NULL OR STATUS <> 'Retired') AND (DOT_CLASS = 'D' OR (DOT_CLASS = 'B' AND DOT_SRFTYP IN ('D','I','N')) OR CARTOCODE = '16')",
     fields: 'OBJECTID,FULLNAME,NAME,CARTOCODE,ACCESSCODE,DOT_CLASS,DOT_SRFTYP,COUNTY_L,SPEED_LMT',
   },
