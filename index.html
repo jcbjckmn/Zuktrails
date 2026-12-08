@@ -15,7 +15,7 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Inter:wght@400;500;600&display=swap">
-  <link rel="stylesheet" href="css/style.css?v=4">
+  <link rel="stylesheet" href="css/style.css?v=5">
 </head>
 <body>
   <div id="map" aria-label="Trail map"></div>
@@ -41,6 +41,8 @@
         <legend>Land</legend>
         <label class="check"><input type="checkbox" id="src-usfs" checked> National Forest (USFS)</label>
         <label class="check"><input type="checkbox" id="src-blm" checked> BLM land</label>
+        <label class="check"><input type="checkbox" id="src-areas" checked> Drive-anywhere &amp; OHV areas (BLM)</label>
+        <label class="check"><input type="checkbox" id="src-osm" checked> Unofficial dirt roads (OpenStreetMap)</label>
       </fieldset>
 
       <label class="check"><input type="checkbox" id="onlyMine"> Only show routes I can drive</label>
@@ -52,6 +54,7 @@
       <p id="status" class="status" role="status">Zoom in to load trails.</p>
 
       <ul id="legend" class="legend"></ul>
+      <ul id="areaLegend" class="legend"></ul>
 
       <p class="fine">
         Open/closed here means <strong>legally designated</strong> on the official Motor Vehicle Use Maps
@@ -62,7 +65,7 @@
   </aside>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <script type="module" src="js/app.js?v=4"></script>
+  <script type="module" src="js/app.js?v=5"></script>
   <script>
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function () {});
   </script>

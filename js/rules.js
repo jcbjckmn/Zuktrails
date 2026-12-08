@@ -53,11 +53,26 @@ export const FS_CLASSES = [
 
 export const STATUS = {
   open: { label: 'Open for your rig', color: '#2f9e44' },
+  likely: { label: 'Unofficial, but probably legal', color: '#74b816' },
   seasonal: { label: 'Allowed, but closed for the season', color: '#e8890c' },
   check: { label: 'Allowed with limits: check details', color: '#1c7ed6' },
   rough: { label: 'Legal, but probably too rough or narrow for your rig', color: '#9c36b5' },
+  unknown: { label: 'Unofficial: legal status unknown', color: '#868e96' },
   no: { label: 'Not allowed for your rig', color: '#c92a2a' },
 };
+
+// Draw order (later = on top).
+export const STATUS_ORDER = { no: 0, unknown: 1, rough: 2, seasonal: 3, check: 4, likely: 5, open: 6 };
+
+// Land / OHV area types, from most to least restrictive.
+export const AREAS = {
+  closed: { label: 'BLM area closed to motor vehicles', color: '#c92a2a', fill: 0.12 },
+  fs: { label: 'National Forest: official routes only', color: '#2b8a3e', fill: 0.0 },
+  designated: { label: 'BLM: designated routes only', color: '#1c7ed6', fill: 0.0 },
+  existing: { label: 'BLM: any existing route is OK', color: '#74b816', fill: 0.08 },
+  open: { label: 'BLM Open area: drive anywhere', color: '#2f9e44', fill: 0.22 },
+};
+const AREA_RANK = { closed: 0, fs: 1, designated: 2, existing: 3, open: 4 };
 
 // "fourwd_gt50inches" -> "fourwd_gt50_datesopen", "atv" -> "atv_datesopen"
 export function datesField(field) {
@@ -158,6 +173,110 @@ export function evaluateBLM(props, vehicle) {
   return { status: 'open', reason: req ? `Surveyed as: ${req.label}` : '' };
 }
 
+// ---------- OHV areas ----------
+
+// Turn a BLM OHV area record (state services use two schemas) into one of the AREAS kinds.
+export function classifyBLMArea(props) {
+  const d = String(props.LUP_OHV_DSGNTN ?? props.OHV_DSG ?? '').toUpperCase();
+  const lim = String(props.OHV_LMTN_CD ?? props.RESTRICT_CD ?? '').toUpperCase();
+  if (d.includes('CLOSED')) return 'closed';
+  if (d.startsWith('OPEN')) return 'open';
+  if (d.includes('LIMITED')) return d.includes('EXIST') || lim.includes('EXIST') ? 'existing' : 'designated';
+  return null; // undesignated / unknown
+}
+
+// Ray-casting point-in-polygon for GeoJSON Polygon / MultiPolygon. pt = [lng, lat].
+function inRing(pt, ring) {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, yi] = ring[i];
+    const [xj, yj] = ring[j];
+    if (yi > pt[1] !== yj > pt[1] && pt[0] < ((xj - xi) * (pt[1] - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+export function pointInGeometry(pt, geom) {
+  if (!geom) return false;
+  const polys = geom.type === 'Polygon' ? [geom.coordinates] : geom.type === 'MultiPolygon' ? geom.coordinates : [];
+  return polys.some((rings) => rings.length && inRing(pt, rings[0]) && !rings.slice(1).some((h) => inRing(pt, h)));
+}
+
+// Middle vertex of a line, good enough to tell which area a track is in.
+export function midpoint(geom) {
+  const lines = geom.type === 'LineString' ? [geom.coordinates] : geom.type === 'MultiLineString' ? geom.coordinates : [];
+  const longest = lines.reduce((a, b) => (b.length > a.length ? b : a), []);
+  return longest[Math.floor(longest.length / 2)] || null;
+}
+
+// Most restrictive area containing the point. areas = [{kind, geometry, bbox, ...}]
+export function areaAt(pt, areas) {
+  let best = null;
+  for (const a of areas) {
+    const [w, s, e, n] = a.bbox;
+    if (pt[0] < w || pt[0] > e || pt[1] < s || pt[1] > n) continue;
+    if (!pointInGeometry(pt, a.geometry)) continue;
+    if (!best || AREA_RANK[a.kind] < AREA_RANK[best.kind]) best = a;
+  }
+  return best;
+}
+
+// ---------- unofficial tracks (OpenStreetMap) ----------
+
+const DENY = ['no', 'private', 'agricultural', 'forestry', 'permit', 'customers', 'delivery', 'military'];
+const denied = (v) => DENY.includes(String(v || '').toLowerCase());
+const allowedTag = (v) => ['yes', 'permissive', 'designated'].includes(String(v || '').toLowerCase());
+
+// How much rig an OSM track needs, from its tags.
+export function osmRequirement(t) {
+  let rank = 1;
+  const grade = String(t.tracktype || '');
+  if (grade === 'grade3') rank = 2;
+  if (grade === 'grade4' || grade === 'grade5') rank = 3;
+  if (String(t['4wd_only']).toLowerCase() === 'yes') rank = 3;
+  if (['very_bad', 'horrible', 'very_horrible', 'impassable'].includes(t.smoothness)) rank = 3;
+  else if (t.smoothness === 'bad' && rank < 2) rank = 2;
+  const width = parseFloat(t.width ?? t.est_width);
+  const ohvOnly = Number.isFinite(width) && width <= 1.5;
+  return { rank, ohvOnly };
+}
+
+export function evaluateOSM(tags, vehicle, area) {
+  const t = tags || {};
+  if (denied(t.motor_vehicle) || (denied(t.access) && !allowedTag(t.motor_vehicle)))
+    return { status: 'no', reason: 'Marked private or closed to motor vehicles on OpenStreetMap' };
+  if (!vehicle.ohv && denied(t.motorcar)) return { status: 'no', reason: 'Marked closed to cars on OpenStreetMap' };
+  if (vehicle.id === 'atv' && denied(t.atv)) return { status: 'no', reason: 'Marked closed to ATVs on OpenStreetMap' };
+  if (vehicle.id === 'moto' && denied(t.motorcycle)) return { status: 'no', reason: 'Marked closed to motorcycles on OpenStreetMap' };
+
+  let result;
+  switch (area?.kind) {
+    case 'closed':
+      return { status: 'no', reason: 'Inside a BLM area closed to motor vehicles' };
+    case 'fs':
+      return {
+        status: 'no',
+        reason: 'National Forest land: only routes on the official Motor Vehicle Use Map are legal. If an official route runs here, it is drawn on top of this one.',
+      };
+    case 'designated':
+      return { status: 'unknown', reason: 'This BLM area only allows designated routes. Legal only if it matches an official route.' };
+    case 'existing':
+      result = { status: 'likely', reason: 'In a BLM area where driving existing routes is allowed. Routes made after the plan was written may not count.' };
+      break;
+    case 'open':
+      result = { status: 'open', reason: 'In a BLM Open area: cross-country travel is allowed' };
+      break;
+    default:
+      return { status: 'unknown', reason: 'Not on any official map, and the land status here is unknown (could be private, state, or other land).' };
+  }
+
+  const req = osmRequirement(t);
+  if (req.ohvOnly && !vehicle.ohv) return { status: 'rough', reason: `Narrow track (${t.width || t.est_width} m). ${result.reason}` };
+  if (vehicle.rank < req.rank) return { status: 'rough', reason: `Mapped as a rough track. ${result.reason}` };
+  return result;
+}
+
 export function evaluate(feature, vehicle, date) {
-  return feature.agency === 'USFS' ? evaluateFS(feature.props, vehicle, date) : evaluateBLM(feature.props, vehicle);
+  if (feature.agency === 'USFS') return evaluateFS(feature.props, vehicle, date);
+  if (feature.agency === 'OSM') return evaluateOSM(feature.props, vehicle, feature.area);
+  return evaluateBLM(feature.props, vehicle);
 }

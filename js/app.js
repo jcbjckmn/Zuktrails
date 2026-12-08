@@ -1,7 +1,11 @@
-import { VEHICLES, FS_CLASSES, STATUS, evaluate, datesField, checkDates } from './rules.js';
-import { SOURCES, fetchSource } from './sources.js';
+import {
+  VEHICLES, FS_CLASSES, STATUS, STATUS_ORDER, AREAS, evaluate, datesField, checkDates,
+  classifyBLMArea, areaAt, midpoint,
+} from './rules.js';
+import { SOURCES, fetchSource, fetchAreas, fetchOSM } from './sources.js';
 
 const MIN_ZOOM = 10; // below this the boxes get too big for the services
+const OSM_MIN_ZOOM = 11; // OpenStreetMap tracks are dense; only load them a bit closer in
 const $ = (id) => document.getElementById(id);
 
 // ---------- saved settings (per browser, optional) ----------
@@ -28,10 +32,15 @@ const start = store.get('view', { lat: 39.5, lng: -105.8, zoom: 10 }); // Colora
 const map = L.map('map', { zoomControl: false, layers: [topo] }).setView([start.lat, start.lng], start.zoom);
 L.control.zoom({ position: 'topright' }).addTo(map);
 L.control.layers({ Topo: topo, Streets: streets, Satellite: satellite }, null, { position: 'topright' }).addTo(map);
-L.control.scale({ imperial: true, metric: false }).addTo(map);
+L.control.scale({ imperial: true, metric: false, position: 'bottomright' }).addTo(map);
 
+map.createPane('areas').style.zIndex = 350; // under the routes
+const areaLayer = L.layerGroup().addTo(map);
 const routeLayer = L.layerGroup().addTo(map);
-let features = [];
+let features = []; // official routes
+let tracks = []; // unofficial OSM tracks
+let areas = []; // OHV areas + National Forest land
+let areasVersion = 0;
 let selectedKey = null;
 
 // ---------- controls ----------
@@ -46,6 +55,8 @@ const todayISO = () => {
 $('date').value = todayISO();
 $('src-usfs').checked = store.get('usfs', true);
 $('src-blm').checked = store.get('blm', true);
+$('src-osm').checked = store.get('osm', true);
+$('src-areas').checked = store.get('areas', true);
 $('onlyMine').checked = store.get('onlyMine', false);
 
 const vehicle = () => VEHICLES.find((v) => v.id === vehicleSel.value) || VEHICLES[0];
@@ -57,11 +68,14 @@ const tripDate = () => {
 $('legend').innerHTML = Object.entries(STATUS)
   .map(([k, s]) => `<li><i style="background:${s.color}"></i>${s.label}</li>`)
   .join('');
+$('areaLegend').innerHTML = ['open', 'existing', 'closed']
+  .map((k) => `<li><i class="swatch-area" style="--c:${AREAS[k].color}"></i>${AREAS[k].label}</li>`)
+  .join('');
 
 vehicleSel.addEventListener('change', () => { store.set('vehicle', vehicleSel.value); draw(); });
 $('date').addEventListener('change', draw);
 $('onlyMine').addEventListener('change', (e) => { store.set('onlyMine', e.target.checked); draw(); });
-for (const g of ['usfs', 'blm']) {
+for (const g of ['usfs', 'blm', 'osm', 'areas']) {
   $('src-' + g).addEventListener('change', (e) => { store.set(g, e.target.checked); load(); });
 }
 
@@ -104,65 +118,137 @@ map.on('moveend', scheduleLoad);
 async function load() {
   controller?.abort();
   if (map.getZoom() < MIN_ZOOM) {
-    features = [];
+    features = []; tracks = []; areas = []; areasVersion++;
     draw();
     return setStatus('Zoom in closer to load trails.');
   }
-  const groups = { usfs: $('src-usfs').checked, blm: $('src-blm').checked };
-  const active = SOURCES.filter((s) => groups[s.group]);
-  if (!active.length) { features = []; draw(); return setStatus('Pick at least one kind of land.'); }
+  const want = {
+    usfs: $('src-usfs').checked,
+    blm: $('src-blm').checked,
+    osm: $('src-osm').checked && map.getZoom() >= OSM_MIN_ZOOM,
+    areas: $('src-areas').checked,
+  };
+  const active = SOURCES.filter((s) => want[s.group]);
 
   controller = new AbortController();
   const signal = controller.signal;
   const b = map.getBounds();
   const box = { west: b.getWest(), south: b.getSouth(), east: b.getEast(), north: b.getNorth() };
+  const zoom = map.getZoom();
   setStatus('Loading trails…');
 
-  const results = await Promise.allSettled(active.map((s) => fetchSource(s, box, map.getZoom(), signal)));
+  const errors = new Set();
+  let truncated = false;
+
+  // Official routes, OHV areas and OSM tracks load in parallel and draw as each arrives.
+  const official = Promise.allSettled(active.map((s) => fetchSource(s, box, zoom, signal))).then((results) => {
+    if (signal.aborted) return;
+    const seen = new Set();
+    const next = [];
+    results.forEach((r, i) => {
+      if (r.status === 'rejected') { if (r.reason?.name !== 'AbortError') errors.add(active[i].agency); return; }
+      truncated ||= r.value.truncated;
+      for (const f of r.value.features) if (!seen.has(f.key)) { seen.add(f.key); next.push(f); }
+    });
+    features = next;
+    draw();
+  });
+
+  // Areas are needed to judge OSM tracks even when the shading is hidden.
+  const areaJob = (want.areas || want.osm)
+    ? fetchAreas(box, zoom, signal, classifyBLMArea).then((r) => {
+      if (signal.aborted) return;
+      areas = r.areas;
+      areasVersion++;
+      if (r.failed) errors.add('OHV area');
+      draw();
+    }).catch((err) => { if (err.name !== 'AbortError') errors.add('OHV area'); })
+    : Promise.resolve((areas = [], areasVersion++));
+
+  const osmJob = want.osm
+    ? fetchOSM(box, signal).then((r) => {
+      if (signal.aborted) return;
+      tracks = r.features;
+      truncated ||= r.truncated;
+      draw();
+    }).catch((err) => { if (err.name !== 'AbortError') errors.add('OpenStreetMap'); })
+    : Promise.resolve((tracks = []));
+
+  await Promise.allSettled([official, areaJob, osmJob]);
   if (signal.aborted) return;
 
-  const seen = new Set();
-  const next = [];
-  const errors = [];
-  let truncated = false;
-  results.forEach((r, i) => {
-    if (r.status === 'rejected') { if (r.reason?.name !== 'AbortError') errors.push(active[i].agency); return; }
-    truncated ||= r.value.truncated;
-    for (const f of r.value.features) if (!seen.has(f.key)) { seen.add(f.key); next.push(f); }
-  });
-  features = next;
-  draw();
-
-  let msg = `${features.length} routes in view.`;
+  let msg = `${features.length} official routes`;
+  if (want.osm) msg += `, ${tracks.length} unofficial`;
+  msg += ' in view.';
+  const openAreas = areas.filter((a) => a.kind === 'open').length;
+  if (want.areas && openAreas) msg += ` ${openAreas} drive-anywhere area${openAreas > 1 ? 's' : ''}.`;
+  if ($('src-osm').checked && !want.osm) msg += ' Zoom in one more step to see unofficial dirt roads.';
   if (truncated) msg += ' Some were cut off: zoom in to see all.';
-  if (errors.length) msg += ` Couldn’t reach ${[...new Set(errors)].join(' and ')} data right now.`;
-  setStatus(msg, errors.length > 0 && features.length === 0);
+  if (errors.size) msg += ` Couldn’t reach ${[...errors].join(', ')} data right now.`;
+  setStatus(msg, errors.size > 0 && features.length === 0 && tracks.length === 0);
 }
 
 // ---------- drawing ----------
+function drawAreas() {
+  areaLayer.clearLayers();
+  if (!$('src-areas').checked) return;
+  for (const a of areas) {
+    if (a.kind === 'fs') continue; // used for judging tracks, not shaded
+    const style = AREAS[a.kind];
+    const layer = L.geoJSON(a.geometry, {
+      pane: 'areas',
+      style: {
+        color: style.color,
+        weight: a.kind === 'open' ? 2.5 : 1.5,
+        dashArray: a.kind === 'open' ? null : '6 6',
+        fillColor: style.color,
+        fillOpacity: style.fill,
+        opacity: 0.8,
+      },
+    });
+    layer.on('click', (ev) => {
+      L.popup({ maxWidth: 320 }).setLatLng(ev.latlng).setContent(areaPopupHTML(a, ev.latlng)).openOn(map);
+    });
+    areaLayer.addLayer(layer);
+  }
+}
+
 function draw() {
+  drawAreas();
   routeLayer.clearLayers();
   const v = vehicle();
   const date = tripDate();
   const onlyMine = $('onlyMine').checked;
   const counts = {};
 
-  // Draw "no" first so open routes sit on top.
-  const order = { no: 0, rough: 1, seasonal: 2, check: 3, open: 4 };
-  const evaluated = features
+  // Work out which area each unofficial track sits in (once per area load).
+  for (const t of tracks) {
+    if (t.areasVersion !== areasVersion) {
+      const pt = midpoint(t.geometry);
+      t.area = pt ? areaAt(pt, areas) : null;
+      t.areasVersion = areasVersion;
+    }
+  }
+
+  // Unofficial tracks go underneath official routes; within each, "no" goes first so open sits on top.
+  const evaluated = [...tracks, ...features]
     .map((f) => ({ f, e: evaluate(f, v, date) }))
-    .sort((a, b) => order[a.e.status] - order[b.e.status]);
+    .sort((a, b) => (a.f.agency === 'OSM') !== (b.f.agency === 'OSM')
+      ? (a.f.agency === 'OSM' ? -1 : 1)
+      : STATUS_ORDER[a.e.status] - STATUS_ORDER[b.e.status]);
 
   for (const { f, e } of evaluated) {
     counts[e.status] = (counts[e.status] || 0) + 1;
-    if (onlyMine && (e.status === 'no' || e.status === 'rough')) continue;
-    const muted = e.status === 'no';
+    if (onlyMine && ['no', 'rough', 'unknown'].includes(e.status)) continue;
+    const unofficial = f.agency === 'OSM';
+    const muted = e.status === 'no' || e.status === 'unknown';
     const layer = L.geoJSON(f.geometry, {
       style: {
         color: STATUS[e.status].color,
-        weight: f.key === selectedKey ? 7 : f.kind === 'Road' ? 3 : 4,
-        opacity: muted ? 0.45 : 0.9,
-        dashArray: f.kind === 'Trail' ? '8 5' : null,
+        weight: f.key === selectedKey ? 7 : unofficial ? 2.5 : f.kind === 'Road' ? 3 : 4,
+        opacity: muted ? 0.45 : unofficial ? 0.8 : 0.9,
+        dashArray: unofficial ? '2 5' : f.kind === 'Trail' ? '8 5' : null,
+        lineCap: 'round',
       },
     });
     layer.on('click', (ev) => {
@@ -202,9 +288,47 @@ function popupHTML(f, e, v, date, latlng) {
       <div class="pop-verdict" style="--c:${s.color}"><b>${esc(v.label.split(' (')[0])}:</b> ${esc(verdict)}</div>
       ${e.reason ? `<div class="pop-note">${esc(e.reason)}</div>` : ''}`;
 
-  const body = f.agency === 'USFS' ? fsTable(f.props, date) : blmTable(f.props);
+  const body = f.agency === 'USFS' ? fsTable(f.props, date) : f.agency === 'OSM' ? osmTable(f) : blmTable(f.props);
   const nav = `https://www.google.com/maps/dir/?api=1&destination=${latlng.lat.toFixed(5)},${latlng.lng.toFixed(5)}`;
+  const osmLink = f.osmId ? ` · <a href="https://www.openstreetmap.org/way/${f.osmId}" target="_blank" rel="noopener">View on OpenStreetMap</a>` : '';
   return `${head}${body}
+      <div class="pop-links"><a href="${nav}" target="_blank" rel="noopener">Directions here</a>${osmLink}</div>
+    </div>`;
+}
+
+function osmTable(f) {
+  const t = f.props;
+  const nice = (s) => String(s || '').replace(/_/g, ' ');
+  const rows = [
+    ['Surface', nice(t.surface)],
+    ['Track grade', t.tracktype && `${t.tracktype.replace('grade', 'Grade ')} (1 = smooth, 5 = rough)`],
+    ['Smoothness', nice(t.smoothness)],
+    ['4WD only', t['4wd_only']],
+    ['Width', t.width || t.est_width ? `${t.width || t.est_width} m` : ''],
+    ['Access', [t.access, t.motor_vehicle && `motor vehicles: ${t.motor_vehicle}`].filter(Boolean).join(', ')],
+  ].filter(([, val]) => val);
+  const area = f.area ? `<div class="pop-note">Land: ${esc(f.area.name)} (${esc(AREAS[f.area.kind].label)})</div>` : '';
+  return `${rows.length ? `<table class="pop-table"><tbody>${rows.map(([k, val]) => `<tr><td>${k}</td><td colspan="2">${esc(val)}</td></tr>`).join('')}</tbody></table>` : ''}
+    ${area}<div class="pop-note">From OpenStreetMap, a crowd-sourced map. Not an official route, so check signs on the ground.</div>`;
+}
+
+function areaPopupHTML(a, latlng) {
+  const s = AREAS[a.kind];
+  const p = a.props;
+  const limits = p.OHV_LMTN_TX || p.RESTRICT_DETAIL || p.DSG_REASON || '';
+  const what = {
+    open: 'Cross-country travel is allowed. You can drive off-trail anywhere in this area unless signs say otherwise.',
+    existing: 'You can drive any existing road or track here, even ones not on an official map. Don’t make new ones.',
+    designated: 'Only designated (official) routes are open here.',
+    closed: 'No motor vehicles allowed in this area.',
+  }[a.kind];
+  const nav = `https://www.google.com/maps/dir/?api=1&destination=${latlng.lat.toFixed(5)},${latlng.lng.toFixed(5)}`;
+  return `<div class="pop">
+      <div class="pop-title">${esc(a.name)}</div>
+      <div class="pop-sub">BLM OHV area · ${esc(a.source.state)}${p.ADMU_NM ? ' · ' + esc(p.ADMU_NM) : ''}${p.GIS_ACRES ? ` · ${Math.round(p.GIS_ACRES).toLocaleString()} acres` : ''}</div>
+      <div class="pop-verdict" style="--c:${s.color}"><b>${esc(s.label)}</b></div>
+      <div class="pop-note">${esc(what)}</div>
+      ${limits ? `<div class="pop-note"><b>Limits:</b> ${esc(limits)}</div>` : ''}
       <div class="pop-links"><a href="${nav}" target="_blank" rel="noopener">Directions here</a></div>
     </div>`;
 }

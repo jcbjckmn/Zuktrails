@@ -3,7 +3,7 @@
 // - Leaflet + fonts: cached after first load.
 // - Map tiles + trail data: network first, with recently viewed areas kept for offline use.
 
-const VERSION = 'v1';
+const VERSION = 'v2';
 const SHELL = `zt-shell-${VERSION}`;
 const RUNTIME = `zt-runtime-${VERSION}`;
 const RUNTIME_MAX = 600; // tiles + trail responses kept for offline
@@ -11,8 +11,8 @@ const RUNTIME_MAX = 600; // tiles + trail responses kept for offline
 const SHELL_FILES = [
   './',
   'index.html',
-  'css/style.css?v=4',
-  'js/app.js?v=4',
+  'css/style.css?v=5',
+  'js/app.js?v=5',
   'js/rules.js',
   'js/sources.js',
   'manifest.webmanifest',

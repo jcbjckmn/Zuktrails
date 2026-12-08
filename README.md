@@ -16,7 +16,19 @@ Pick your vehicle and a trip date, pan the map, and every route is colored for y
 | Purple | Legal, but surveyed as too rough or too narrow for your vehicle |
 | Red | Not allowed for your vehicle |
 
-Dashed lines are trails, solid lines are roads. Tap any route for every vehicle class, its season dates, and a directions link.
+Two more kinds of route and area show up too:
+
+| Map item | Meaning |
+| --- | --- |
+| Light green dotted line | Unofficial dirt road, probably legal: it's in a BLM area where any existing route is allowed |
+| Gray dotted line | Unofficial dirt road on land whose rules we don't know. Treat it as off-limits until you check |
+| Green shaded area | BLM **Open area**: you can drive anywhere inside it, off-trail included |
+| Light green dashed area | BLM "limited to existing routes": any existing road or track is OK, but don't make new ones |
+| Red dashed area | BLM area closed to motor vehicles |
+
+Unofficial dirt roads on National Forest land show red. In National Forests, only routes on the official Motor Vehicle Use Map are legal.
+
+Dashed lines are trails, solid lines are roads, dotted lines are unofficial tracks. Tap any route for every vehicle class, its season dates, and a directions link.
 
 ## Install it on your phone
 
@@ -35,6 +47,10 @@ Both are free public map services, queried live for whatever area is on screen (
   `apps.fs.usda.gov/arcx/rest/services/EDW/EDW_MVUM_01/MapServer` (layer 1 roads, layer 2 trails)
 - **BLM Ground Transportation Linear Features (GTLF)**: BLM roads and trails with their OHV designation (open / limited / closed) and surveyed route class (2WD, 4WD high clearance, ATV, single track…).
   `gis.blm.gov/arcgis/rest/services/transportation/BLM_Natl_GTLF_Public_Display/MapServer` (layers 0–3)
+
+- **BLM OHV area designations**: published per state (Colorado, Utah, Arizona, California, Oregon/Washington). These areas show where you can drive anywhere, where any existing route is OK, and where everything is closed. Other states don't publish this data yet.
+- **Forest Service land ownership** (`EDW_BasicOwnership_01`): used to tell when an unofficial track is on National Forest land.
+- **OpenStreetMap** (via the Overpass API): crowd-mapped dirt roads and tracks (`highway=track` and unpaved roads). Not official. Use them for finding routes, and check signs on the ground.
 
 **Important:** "Open" means legally designated open. It does not mean the road is passable. Snow, mud, washouts, fire and emergency closures aren't in either dataset, so call the ranger district or BLM field office before a trip. BLM doesn't publish season dates nationally, so seasonal BLM routes show as blue.
 
